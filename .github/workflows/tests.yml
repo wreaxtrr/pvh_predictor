@@ -1,0 +1,22 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -q
+      - name: Smoke-прогон на синтетике
+        run: |
+          python run.py demo-data
+          python run.py backtest --synthetic --models naive,holt_damped,comb --step 13
+          python run.py forecast --synthetic --model comb

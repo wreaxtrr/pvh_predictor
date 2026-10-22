@@ -1,0 +1,180 @@
+"""Командная строка: python run.py <команда> [--synthetic] [--target S019] [--origin 2025-07-28]."""
+from __future__ import annotations
+
+import argparse
+import sys
+
+import numpy as np
+import pandas as pd
+
+from .backtest import leaderboard, make_origins, per_origin_metrics, run_backtest
+from .config import load_config, resolve
+from .data import actuals_after, build_catalog, history_until, snap_origin
+from .intervals import residual_quantiles
+from .leadlag import lead_lag_table
+from .models import AVAILABLE
+from .pipeline import data_file, load_data, make_forecast, output_dir, write_run_meta, write_submission
+
+pd.set_option("display.width", 200)
+pd.set_option("display.max_columns", 30)
+
+
+def _models_arg(s: str | None, default: list[str]) -> list[str]:
+    return [m.strip() for m in s.split(",")] if s else list(default)
+
+
+def cmd_demo_data(cfg, args):
+    from .synthetic import make_synthetic_long
+
+    path = data_file(cfg, True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df = make_synthetic_long()
+    df.to_csv(path, index=False)
+    print(f"Синтетика: {len(df)} строк, {df['series_id'].nunique()} рядов -> {path}")
+    print("Дальше: python run.py backtest --synthetic")
+
+
+def cmd_catalog(cfg, args):
+    long, panel = load_data(cfg, args.synthetic)
+    cat = build_catalog(long)
+    out = output_dir(cfg, args.synthetic) / "catalog.csv"
+    cat.to_csv(out, index=False)
+    print(cat.to_string(index=False, max_rows=60))
+    print(f"\n{len(cat)} рядов, недель в панели: {len(panel)} ({panel.index.min().date()} - {panel.index.max().date()})")
+    print(f"-> {out}")
+
+
+def cmd_backtest(cfg, args):
+    long, panel = load_data(cfg, args.synthetic)
+    bt = cfg["backtest"]
+    H, target, origin = cfg["horizon"], cfg["target"], cfg["origin"]
+    hist = history_until(panel, origin)  # даже в бэктесте ничего после боевой отсечки
+    origins = make_origins(hist, target, H, args.first_origin or bt["first_origin"], args.step or bt["step_weeks"],
+                           bt["min_history_weeks"])
+    if not origins:
+        sys.exit("Нет ни одной даты отсечки с полным горизонтом — проверьте first_origin / историю цели")
+    models = _models_arg(args.models, bt["models"])
+    print(f"Бэктест {target}: {len(origins)} дат отсечки {origins[0].date()} - {origins[-1].date()}, "
+          f"шаг {args.step or bt['step_weeks']} нед.\nМодели: {', '.join(models)}")
+
+    rec = run_backtest(hist, target, models, cfg, origins, H)
+    st = cfg["strategy"]
+    po = per_origin_metrics(rec, st["deadband"], st["mode"])
+    lb = leaderboard(po)
+
+    out = output_dir(cfg, args.synthetic)
+    rec.to_csv(out / "backtest_records.csv", index=False)
+    po.to_csv(out / "backtest_per_origin.csv", index=False)
+    lb.to_csv(out / "backtest_summary.csv")
+    for m in rec["model"].unique():
+        residual_quantiles(rec, m, cfg["forecast"]["interval_levels"]).to_csv(out / f"intervals_{m}.csv")
+    print("\nЛидерборд (среднее по датам отсечки; sMAPE в %, P&L в % от последней цены):")
+    print(lb.to_string())
+    print(f"\n-> {out}")
+
+
+def cmd_holdout(cfg, args):
+    """Оценка на неделях после боевой отсечки — только если они есть в данных (демо/синтетика)."""
+    long, panel = load_data(cfg, args.synthetic)
+    H, target, origin = cfg["horizon"], cfg["target"], cfg["origin"]
+    if np.isnan(actuals_after(panel, target, origin, H)).all():
+        print(f"После {origin.date()} данных по {target} нет — это нормально для боевого режима.")
+        return
+    models = _models_arg(args.models, cfg["backtest"]["models"])
+    rec = run_backtest(panel, target, models, cfg, [origin], H, verbose=False)
+    st = cfg["strategy"]
+    po = per_origin_metrics(rec, st["deadband"], st["mode"]).set_index("model").drop(columns="origin")
+    print(f"Holdout {target} с отсечкой {origin.date()}:")
+    print(po.sort_values("smape").round(3).to_string())
+
+
+def cmd_forecast(cfg, args):
+    long, panel = load_data(cfg, args.synthetic)
+    model = args.model or cfg["forecast"]["model"]
+    out = output_dir(cfg, args.synthetic)
+    qpath = out / f"intervals_{model}.csv"
+    qtable = pd.read_csv(qpath, index_col="h") if qpath.exists() else None
+    df, last = make_forecast(panel, cfg, model, cfg["origin"], cfg["target"], qtable)
+    df.to_csv(out / "forecast_detailed.csv", index=False)
+    fc_path, st_path = write_submission(df, cfg, out)
+    write_run_meta(cfg, out, args.synthetic, model=model, interval_source=str(qpath) if qtable is not None else "random_walk")
+
+    print(f"{cfg['target']}, отсечка {cfg['origin'].date()}, модель {model}. Последняя цена: {last:.4f}")
+    show = df[df["horizon"].isin([1, 4, 13, 26, 52])][[c for c in df.columns if not c.startswith("m_")]]
+    show = show.assign(week_start=show["week_start"].dt.strftime("%Y-%m-%d"))
+    print(show.round(4).to_string(index=False))
+    pos = df["position"].value_counts().to_dict()
+    print(f"Позиции: {pos}. Интервалы: {'по бэктесту' if qtable is not None else 'случайное блуждание (сначала запустите backtest)'}")
+    if args.synthetic:
+        print("ВНИМАНИЕ: это прогноз по синтетике, не сдавать.")
+    print(f"-> {fc_path}\n-> {st_path}")
+
+
+def cmd_leadlag(cfg, args):
+    long, panel = load_data(cfg, args.synthetic)
+    hist = history_until(panel, cfg["origin"])
+    tbl = lead_lag_table(hist, cfg["target"], max_lag=args.max_lag)
+    if tbl.empty:
+        print("Недостаточно пересечений рядов с целью")
+        return
+    names = build_catalog(long).set_index("series_id")["name"]
+    tbl.insert(1, "name", tbl["series_id"].map(names))
+    out = output_dir(cfg, args.synthetic) / "leadlag.csv"
+    tbl.to_csv(out, index=False)
+    print(f"Кто опережает {cfg['target']} (корреляция недельных лог-доходностей, лаг в неделях):")
+    print(tbl.head(25).round(3).to_string(index=False))
+    print(f"-> {out}")
+
+
+def cmd_fetch_futures(cfg, args):
+    from .external.futures import fetch_pvc_futures_sina
+
+    path = resolve(cfg["models"]["futures_curve"])
+    df = fetch_pvc_futures_sina(args.first_year, args.last_year, path)
+    print(f"{len(df)} строк, контрактов: {df['contract'].nunique()}, {df['date'].min().date()} - {df['date'].max().date()}")
+    print(f"-> {path}")
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):  # Git Bash / VS Code на Windows иначе получают cp1251
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", help="путь к config.yaml")
+    common.add_argument("--synthetic", action="store_true", help="работать на синтетике (data/synthetic)")
+    common.add_argument("--target", help="series_id цели (по умолчанию из конфига)")
+    common.add_argument("--origin", help="дата отсечки YYYY-MM-DD (понедельник)")
+
+    p = argparse.ArgumentParser(prog="run.py", description="Прогноз цены ПВХ: бэктест, прогноз, файлы для сдачи")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("demo-data", parents=[common], help="сгенерировать синтетический датасет в формате оргов")
+    sub.add_parser("catalog", parents=[common], help="каталог рядов: частота, период, число наблюдений")
+    b = sub.add_parser("backtest", parents=[common], help="rolling-origin бэктест + лидерборд + интервалы")
+    b.add_argument("--models", help=f"через запятую; доступны: {', '.join(AVAILABLE)}")
+    b.add_argument("--step", type=int, help="шаг между датами отсечки, недель")
+    b.add_argument("--first-origin", help="первая дата отсечки")
+    h = sub.add_parser("holdout", parents=[common], help="оценка после боевой отсечки (если данные есть)")
+    h.add_argument("--models")
+    f = sub.add_parser("forecast", parents=[common], help="боевой прогноз + forecast.csv/strategy.csv")
+    f.add_argument("--model", help="модель (по умолчанию forecast.model из конфига)")
+    ll = sub.add_parser("leadlag", parents=[common], help="какие ряды опережают цель")
+    ll.add_argument("--max-lag", type=int, default=12)
+    ff = sub.add_parser("fetch-futures", parents=[common], help="скачать фьючерсы DCE на ПВХ (нужен akshare)")
+    ff.add_argument("--first-year", type=int, default=2019)
+    ff.add_argument("--last-year", type=int, default=2026)
+
+    args = p.parse_args(argv)
+    cfg = load_config(args.config)
+    if args.target:
+        cfg["target"] = args.target
+    cfg["origin"] = snap_origin(args.origin or cfg["origin"])
+
+    handlers = {
+        "demo-data": cmd_demo_data, "catalog": cmd_catalog, "backtest": cmd_backtest, "holdout": cmd_holdout,
+        "forecast": cmd_forecast, "leadlag": cmd_leadlag, "fetch-futures": cmd_fetch_futures,
+    }
+    try:
+        handlers[args.cmd](cfg, args)
+    except FileNotFoundError as e:
+        sys.exit(f"Ошибка: {e}")

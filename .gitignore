@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+.idea/
+.vscode/
+.claude/
+.DS_Store
+
+# Результаты прогонов (кроме .gitkeep)
+outputs/*
+!outputs/.gitkeep
+
+# Синтетика генерируется командой `python run.py demo-data`
+data/synthetic/
+
+# Данные оргов по умолчанию не коммитим: репозиторий может быть публичным.
+# Если репо приватный и хотите хранить данные в git — удалите строки ниже.
+data/*.csv
+data/*.xlsb
+data/*.xlsx
+data/raw/

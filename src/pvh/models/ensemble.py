@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+from typing import Callable
+
+import numpy as np
+
+from .base import Context, Forecaster
+
+
+class Ensemble(Forecaster):
+    """Взвешенное среднее прогнозов в логарифмах (или медиана).
+
+    fade = {член: N} — вес члена падает вдвое каждые N недель горизонта. Так ML-поправка
+    работает на коротких горизонтах, а на длинных остаются устойчивые статистические модели.
+    """
+
+    def __init__(self, members, builder: Callable[[str], Forecaster], weights=None, fade=None, how: str = "mean",
+                 name: str = "ensemble"):
+        self.members = list(members)
+        self.weights = list(weights) if weights is not None else [1.0] * len(self.members)
+        if len(self.weights) != len(self.members):
+            raise ValueError("ensemble.weights должен быть той же длины, что members")
+        self.fade = dict(fade or {})
+        self.how = how
+        self.name = name
+        self._builder = builder
+        self._models: dict[str, Forecaster] = {}
+
+    def _member_forecast(self, m: str, ctx: Context) -> np.ndarray:
+        if m not in ctx.cache:
+            if m not in self._models:
+                self._models[m] = self._builder(m)
+            ctx.cache[m] = self._models[m].predict(ctx)
+        return np.asarray(ctx.cache[m], dtype=float)
+
+    def predict(self, ctx: Context) -> np.ndarray:
+        h = np.arange(1, ctx.horizon + 1)
+        logs, ws = [], []
+        for m, w in zip(self.members, self.weights):
+            f = self._member_forecast(m, ctx)
+            if not np.all(np.isfinite(f)) or np.any(f <= 0):
+                continue  # сломанный член (например, Holt в уровнях ушёл в минус) не портит ансамбль
+            hl = self.fade.get(m)
+            ws.append(w * 0.5 ** (h / hl) if hl else np.full(len(h), float(w)))
+            logs.append(np.log(f))
+        if not logs:
+            raise RuntimeError(f"{self.name}: ни один член ансамбля не дал валидный прогноз")
+        L, W = np.vstack(logs), np.vstack(ws)
+        if self.how == "median":
+            return np.exp(np.median(L, axis=0))
+        return np.exp((L * W).sum(axis=0) / W.sum(axis=0))

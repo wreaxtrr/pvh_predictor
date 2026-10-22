@@ -1,0 +1,68 @@
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from pvh.backtest import leaderboard, make_origins, per_origin_metrics, run_backtest
+from pvh.data import horizon_weeks, normalize_long
+from pvh.external.futures import implied_log_drift
+from pvh.intervals import residual_quantiles
+from pvh.leadlag import lead_lag_table
+from pvh.pipeline import make_forecast, write_submission
+
+ORIGIN = pd.Timestamp("2025-07-28")
+
+
+def test_excel_serial_dates_and_series_ids(long_df):
+    raw = long_df.drop(columns=["series_id", "report_date_iso", "date"])
+    norm = normalize_long(raw)
+    assert norm["date"].min() == pd.Timestamp("2011-01-03")
+    # S001/S002 — самые длинные ряды, им достаются первые номера
+    assert set(norm.loc[norm["series_id"].isin(["S001", "S002"]), "prod_version"]) == {
+        "Naphtha FOB Rotterdam", "Naphtha CIF NWE"}
+
+
+def test_backtest_and_leaderboard(panel, cfg):
+    hist = panel.loc[:ORIGIN]
+    origins = make_origins(hist, "S019", 52, step_weeks=26)
+    assert origins and origins[-1] + pd.Timedelta(weeks=52) <= hist["S019"].last_valid_index()
+    rec = run_backtest(hist, "S019", ["naive", "holt_damped", "comb"], cfg, origins, 52, verbose=False)
+    lb = leaderboard(per_origin_metrics(rec))
+    assert {"naive", "holt_damped", "comb"} == set(lb.index)
+    assert lb.loc["naive", "pnl_pct"] == 0  # naive не двигается — позиции нулевые
+    q = residual_quantiles(rec, "naive")
+    assert (q["hi_95"] >= q["hi_80"]).all() and q["hi_95"].is_monotonic_increasing
+
+
+def test_forecast_and_submission_with_templates(panel, cfg):
+    weeks = horizon_weeks(ORIGIN, 52).strftime("%Y-%m-%d")
+    pd.DataFrame({"week_start": weeks, "horizon": range(1, 53), "forecast": np.nan}).to_csv(
+        cfg["paths"]["forecast_template"], index=False)
+    pd.DataFrame({"week_start": weeks, "position": 0}).to_csv(cfg["paths"]["strategy_template"], index=False)
+
+    df, last = make_forecast(panel, cfg, "comb", ORIGIN, "S019")
+    assert len(df) == 52 and (df["forecast"] > 0).all()
+    assert (df["lo_95"] <= df["forecast"]).all() and (df["forecast"] <= df["hi_95"]).all()
+    assert {"m_naive", "m_holt_damped", "m_theta"} <= set(df.columns)
+
+    fc_path, st_path = write_submission(df, cfg, Path(cfg["paths"]["outputs"]))
+    fc, st = pd.read_csv(fc_path), pd.read_csv(st_path)
+    assert list(fc.columns) == ["week_start", "horizon", "forecast"] and fc["forecast"].notna().all()
+    assert list(st.columns) == ["week_start", "position"] and set(st["position"]) <= {-1, 0, 1}
+
+
+def test_leadlag_finds_planted_leader(panel):
+    tbl = lead_lag_table(panel.loc[:ORIGIN], "S019")
+    top = tbl.iloc[0]
+    assert top["series_id"] == "S010" and top["best_lag"] == 1  # в синтетике S010 опережает цель на неделю
+
+
+def test_futures_drift_uses_only_past_snapshot():
+    curve = pd.DataFrame({
+        "date": pd.to_datetime(["2025-07-30"] * 2 + ["2025-09-01"] * 2),
+        "contract": ["V2509", "V2601"] * 2,
+        "close": [5000.0, 5250.0, 1.0, 99999.0],   # строки после отсечки — мусор, их нельзя видеть
+    })
+    curve["maturity"] = pd.to_datetime(["2025-09-15", "2026-01-15"] * 2)
+    d = implied_log_drift(curve, ORIGIN, 52)
+    assert d[0] == 0 and np.isclose(d.max(), np.log(5250 / 5000))

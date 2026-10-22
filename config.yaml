@@ -1,0 +1,44 @@
+# Единственное место, где живут параметры прогона. CLI-флаги перекрывают отдельные поля.
+
+paths:
+  long_csv: data/pvc_predictors_long.csv        # производный файл оргов (series_id + report_date_iso)
+  xlsb_glob: data/*.xlsb                        # запасной вариант — исходный .xlsb
+  synthetic_csv: data/synthetic/pvc_predictors_long.csv
+  forecast_template: templates/forecast_template.csv   # week_start,horizon,forecast
+  strategy_template: templates/strategy_template.csv   # week_start,position
+  outputs: outputs
+
+target: S019            # ПВХ CFR Shanghai — цель по умолчанию
+origin: 2025-07-28      # week_start последней известной недели (данные выданы по 2025-08-03)
+horizon: 52
+
+weekly:
+  agg: last             # как сворачивать дневные ряды в неделю: last | mean
+
+models:
+  # Драйверы для ML-моделей и сценариев. После EDA уточнить + добавить лидеров из `python run.py leadlag`.
+  drivers: [S001, S002, S003, S007, S030]
+  # Доп. ряды для «глобальной» ML-модели (другие марки/рынки ПВХ). Пусто = учимся только на цели.
+  pool: []
+  ml_train_horizons: [1, 2, 3, 4, 6, 8, 10, 13, 17, 21, 26, 30, 35, 39, 45, 52]
+  futures_curve: data/external/dce_pvc_futures.csv   # date,contract,close — см. src/pvh/external/futures.py
+
+ensemble:
+  members: [naive, holt_damped, theta, lgbm_direct]
+  weights: [1, 1, 1, 1]
+  fade: {lgbm_direct: 8}   # вес члена падает вдвое каждые N недель горизонта
+  how: mean                # mean (взвешенное в логарифмах) | median
+
+backtest:
+  first_origin: 2021-06-07
+  step_weeks: 4
+  min_history_weeks: 52
+  models: [naive, drift, snaive, ses, holt, holt_damped, theta, comb, ridge_direct, lgbm_direct, ensemble]
+
+forecast:
+  model: ensemble
+  interval_levels: [0.8, 0.95]
+
+strategy:
+  mode: step       # step: sign(f[t] - f[t-1]); level: sign(f[t] - последняя известная цена)
+  deadband: 0.0    # относительное изменение, ниже которого позиция = 0 (0.005 = 0.5%)
