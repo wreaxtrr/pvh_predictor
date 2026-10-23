@@ -38,7 +38,7 @@ def test_future_does_not_change_forecast(panel, cfg, model):
 
 NEW_MODELS = ["ar_x", "arima", "mean_revert", "post_shock", "catch_up_china", "cost_spread", "ind_mom4", "ind_mom13",
               "ind_ma_cross", "ind_macd", "ind_rsi", "ind_bollinger", "ind_breakout", "ta_trend", "ta_levels",
-              "lgbm_pool", "catch_up_asym", "pressure", "analogs", "cost_shock", "catch_up_china_big", "catch_up_china_oil_big", "big_gaps", "catch_up_smooth", "pressure_plus"]
+              "lgbm_pool", "catch_up_asym", "pressure", "analogs", "cost_shock", "catch_up_china_big", "catch_up_china_oil_big", "big_gaps", "catch_up_smooth", "pressure_plus", "band_tar"]
 
 
 @pytest.mark.parametrize("model", NEW_MODELS)

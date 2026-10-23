@@ -62,6 +62,12 @@ def _pressure_plus(cfg):
     return Pressure(ext, extra=extra)
 
 
+def _band_tar(cfg):
+    from .tar import BandTAR
+
+    return BandTAR(_group(cfg, "china_external"))
+
+
 def _analogs(cfg):
     from .analogs import Analogs
 
@@ -133,6 +139,9 @@ _FACTORIES = {
     "big_gaps": _lin(lambda cfg: D.f_big_gaps(_group(cfg, "china_external")), pooled=False),
     "catch_up_smooth": _lin(lambda cfg: D.f_smooth_catch_up(_group(cfg, "china_external")), pooled=False),
     "pressure_plus": _pressure_plus,
+    "band_tar": _band_tar,
+    "blend_gaps_pressure": lambda cfg: Ensemble(["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg),
+                                                name="blend_gaps_pressure"),
     "catch_up_china_oil_big": _lin(lambda cfg: D.combine(D.f_catch_up_asym(_group(cfg, "china_external")),
                                                          D.f_big_moves(_group(cfg, "china_external")),
                                                          D.f_big_moves(_group(cfg, "oil"), ks=(4,))), pooled=False),

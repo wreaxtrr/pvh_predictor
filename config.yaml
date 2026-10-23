@@ -88,7 +88,8 @@ backtest:
            ridge_direct, lgbm_direct, lgbm_pool,
            catch_up_spot, big_players, lgbm_ext, futures_drift, news,
            catch_up_asym, pressure, pressure_fut, pressure_med, pressure_fut_med, analogs,
-           cost_shock, catch_up_china_big, catch_up_china_oil_big, big_gaps, catch_up_smooth, pressure_plus]
+           cost_shock, catch_up_china_big, catch_up_china_oil_big, big_gaps, catch_up_smooth, pressure_plus,
+           band_tar, blend_gaps_pressure]
 
 # Ансамбли по группам горизонтов: веса на каждой дате — только по прошлому (src/pvh/stack.py)
 stack:

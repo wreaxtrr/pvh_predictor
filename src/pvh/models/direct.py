@@ -441,3 +441,43 @@ def combine(*fns: FeatureFn) -> FeatureFn:
     def f(panel, sid):
         return pd.concat([fn(panel, sid) for fn in fns], axis=1)
     return f
+
+
+class DirectTree(DirectLinear):
+    """Как DirectLinear, но на каждом горизонте — маленький LightGBM (нелинейности и пороги ищет сам).
+    Только для коротких отобранных наборов признаков: на 40 признаках деревья переобучаются."""
+
+    def __init__(self, features: FeatureFn, name: str, pool=(), min_rows: int = 80, **lgbm):
+        super().__init__(features, name, pool=pool, min_rows=min_rows)
+        self.lgbm = {"n_estimators": 150, "learning_rate": 0.03, "num_leaves": 4, "min_child_samples": 40,
+                     "subsample": 0.8, "subsample_freq": 1, "reg_lambda": 5.0, "random_state": 0, "verbose": -1,
+                     "n_jobs": 1, **lgbm}
+
+    def _solve_tree(self, X, Y, x_now):
+        from lightgbm import LGBMRegressor
+
+        m = LGBMRegressor(**self.lgbm).fit(X, Y)
+        return float(m.predict(x_now.reshape(1, -1))[0])
+
+    def _fit(self, ctx: Context):
+        hist = ctx.history
+        t_last = ctx.y().index[-1]
+        feats = {sid: self.features(hist, sid) for sid in self._series(ctx)}
+        x_now = feats[ctx.target].reindex([t_last])
+        preds = {}
+        for h in range(1, ctx.horizon + ctx.gap() + 1):
+            Xs, ys = [], []
+            for sid, F in feats.items():
+                ly = np.log(hist[sid].where(hist[sid] > 0)).interpolate(limit_area="inside", limit=4)
+                y = ly.shift(-h) - ly
+                ok = (F.index + pd.Timedelta(weeks=h) <= t_last) & y.notna().to_numpy() & F.notna().all(axis=1).to_numpy()
+                if ok.any():
+                    Xs.append(F[ok].to_numpy(dtype=float))
+                    ys.append(y[ok].to_numpy(dtype=float))
+            if not Xs or x_now.isna().any(axis=None) or sum(len(v) for v in ys) < self.min_rows:
+                preds[h] = 0.0
+                continue
+            X, Y = np.vstack(Xs), np.concatenate(ys)
+            lo, hi = np.quantile(Y, [0.01, 0.99])
+            preds[h] = self._solve_tree(X, np.clip(Y, lo, hi), x_now.to_numpy(dtype=float)[0])
+        return preds, pd.DataFrame()

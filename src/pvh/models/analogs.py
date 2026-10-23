@@ -83,3 +83,40 @@ class Analogs(Forecaster):
         nb = cand.iloc[picked][["sid", "date"]].assign(distance=dist[picked], ret_13_after=P[picked, -1])
         self.last_neighbors = nb.reset_index(drop=True)
         return (float(y.iloc[-1]) * np.exp(path))[ctx.gap():]
+
+
+class AnalogsFeat(Forecaster):
+    """Аналоги по истории самой цели в пространстве заданных признаков (например, разрыв с Китаем и его движения)."""
+
+    name = "analogs_feat"
+
+    def __init__(self, features, k: int = 15, diversity: int = 6):
+        self.features = features
+        self.k = k
+        self.diversity = diversity
+
+    def predict(self, ctx: Context) -> np.ndarray:
+        hist = ctx.history
+        y = ctx.y()
+        t_last = y.index[-1]
+        H = ctx.horizon + ctx.gap()
+        F = self.features(hist, ctx.target)
+        lp = np.log(hist[ctx.target].where(hist[ctx.target] > 0)).interpolate(limit_area="inside", limit=4)
+        fut = np.column_stack([lp.shift(-h) - lp for h in range(1, H + 1)])
+        ok = (F.index + pd.Timedelta(weeks=H) <= t_last) & F.notna().all(axis=1).to_numpy() & np.isfinite(fut).all(axis=1)
+        x_now = F.loc[[t_last]].to_numpy(dtype=float)[0]
+        if ok.sum() < 3 * self.k or not np.isfinite(x_now).all():
+            return np.repeat(float(y.iloc[-1]), ctx.horizon)
+        X, P, dates = F[ok].to_numpy(dtype=float), fut[ok], F.index[ok]
+        sd = X.std(axis=0)
+        sd[sd == 0] = 1.0
+        dist = np.sqrt((((X - x_now) / sd) ** 2).sum(axis=1))
+        picked, used = [], []
+        for j in np.argsort(dist):
+            if any(abs((dates[j] - u).days) <= 7 * self.diversity for u in used):
+                continue
+            picked.append(j)
+            used.append(dates[j])
+            if len(picked) == self.k:
+                break
+        return (float(y.iloc[-1]) * np.exp(np.median(P[picked], axis=0)))[ctx.gap():]
