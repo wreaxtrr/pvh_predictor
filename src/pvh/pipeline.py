@@ -70,6 +70,13 @@ def add_external(panel: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         wide["x_spot_V_usd"] = wide["x_spot_V_spot"] / wide["x_fx_DEXCHUS"].ffill(limit=2)
     if {"x_fut_V0_close", "x_fx_DEXCHUS"} <= set(wide.columns):
         wide["x_fut_V0_usd"] = wide["x_fut_V0_close"] / wide["x_fx_DEXCHUS"].ffill(limit=2)
+    curve = resolve(cfg["models"].get("futures_curve", ""))
+    if curve.is_file() and "x_fx_DEXCHUS" in wide.columns:
+        from .external.futures import far_contract_series, load_curve
+
+        c = load_curve(str(curve))
+        c = c[c["date"] <= data_cutoff(cfg)]
+        wide["x_fut_far_usd"] = far_contract_series(c, panel.index) / wide["x_fx_DEXCHUS"].ffill(limit=2)
     return panel.join(wide)
 
 

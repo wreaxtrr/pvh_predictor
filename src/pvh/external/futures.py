@@ -108,3 +108,23 @@ def fetch_pvc_futures_sina(first_year: int, last_year: int, out_path: str | Path
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(out_path, index=False)
     return out
+
+
+def far_contract_series(curve: pd.DataFrame, weeks: pd.DatetimeIndex, ahead_weeks: int = 13) -> pd.Series:
+    """Цена контракта с исполнением ближе всего к «неделя + ahead_weeks» на последний торговый день недели.
+    Это ожидание рынка о цене в Китае через ~квартал, известное на эту неделю."""
+    out = {}
+    cur = curve.sort_values("date")
+    dates = cur["date"].drop_duplicates().to_numpy()
+    for wk in weeks:
+        end = np.datetime64(wk + pd.Timedelta(days=6))
+        i = np.searchsorted(dates, end, side="right") - 1
+        if i < 0 or (end - dates[i]) > np.timedelta64(10, "D"):
+            continue
+        snap = cur[(cur["date"] == dates[i]) & (cur["maturity"] > dates[i])]
+        if snap.empty:
+            continue
+        target = wk + pd.Timedelta(weeks=ahead_weeks)
+        j = (snap["maturity"] - target).abs().to_numpy().argmin()
+        out[wk] = float(snap["close"].iloc[j])
+    return pd.Series(out, dtype=float).reindex(weeks)

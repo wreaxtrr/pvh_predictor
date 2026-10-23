@@ -30,8 +30,13 @@ def log_price(panel: pd.DataFrame, sid: str) -> pd.Series:
 
 class DirectLinear(Forecaster):
     def __init__(self, features: FeatureFn, name: str, pool=(), shrink: float = 0.05, winsor: float = 0.01,
-                 min_rows: int = 40, halflife: float | None = None):
+                 min_rows: int = 40, halflife: float | None = None, loss: str = "l2", bags: int = 0, seed: int = 0,
+                 smooth_h: bool = False):
+        self.smooth_h = smooth_h        # сгладить прогноз по горизонтам (скользящее среднее по 3 соседним h)
         self.halflife = halflife        # недель: вес строки = 0.5^(возраст / halflife); None — все равны
+        self.loss = loss                # "l2" — Ridge; "huber" — устойчивая к выбросам (IRLS)
+        self.bags = bags                # >0: бэггинг по блокам по 26 недель, прогноз — среднее
+        self.seed = seed
         self.features = features
         self.name = name
         self.pool = list(pool)
@@ -79,19 +84,48 @@ class DirectLinear(Forecaster):
             sd[sd == 0] = 1.0
             Z = (X - mu) / sd
             # Ridge без свободного члена: (Z'WZ + λI)^-1 Z'Wy, λ = shrink · (сумма весов)
-            w = 0.5 ** (np.concatenate(ages) / self.halflife) if self.halflife else np.ones(len(Y))
-            lam = self.shrink * w.sum()
-            Zw = Z * w[:, None]
-            beta = np.linalg.solve(Z.T @ Zw + lam * np.eye(Z.shape[1]), Zw.T @ Y)
+            age = np.concatenate(ages)
+            w = 0.5 ** (age / self.halflife) if self.halflife else np.ones(len(Y))
             z_now = (x_now.to_numpy(dtype=float)[0] - mu) / sd
+            if self.bags:
+                rng = np.random.default_rng(self.seed + h)
+                blocks = (age // 26).astype(int)
+                ub = np.unique(blocks)
+                bs = []
+                for _ in range(self.bags):
+                    pick = rng.choice(ub, size=len(ub), replace=True)
+                    cnt = np.bincount(np.searchsorted(ub, pick), minlength=len(ub))
+                    wb = w * cnt[np.searchsorted(ub, blocks)]
+                    bs.append(self._solve(Z, Y, wb))
+                beta = np.mean(bs, axis=0)
+            else:
+                beta = self._solve(Z, Y, w)
             preds[h], coefs[h] = float(z_now @ beta), beta
         return preds, pd.DataFrame(coefs, index=cols).T.rename_axis("h")
+
+    def _solve(self, Z, Y, w) -> np.ndarray:
+        """Взвешенный Ridge без свободного члена; loss="huber" — несколько итераций IRLS."""
+        lam = self.shrink * w.sum()
+        ww = w.copy()
+        for _ in range(4 if self.loss == "huber" else 1):
+            Zw = Z * ww[:, None]
+            beta = np.linalg.solve(Z.T @ Zw + lam * np.eye(Z.shape[1]), Zw.T @ Y)
+            if self.loss != "huber":
+                break
+            r = Y - Z @ beta
+            c = 1.345 * (np.median(np.abs(r - np.median(r))) / 0.6745 + 1e-12)
+            ww = w * np.minimum(1.0, c / np.maximum(np.abs(r), 1e-12))
+        return beta
 
     def predict(self, ctx: Context) -> np.ndarray:
         y = ctx.y()
         preds, _ = self._fit(ctx)
         gap = ctx.gap()
-        path = np.array([preds[h] for h in range(1, ctx.horizon + gap + 1)])[gap:]
+        path = np.array([preds[h] for h in range(1, ctx.horizon + gap + 1)])
+        if self.smooth_h and len(path) >= 3:
+            pp = np.concatenate([[0.0], path, [path[-1]]])      # слева — «нулевой горизонт» (изменение 0)
+            path = (pp[:-2] + pp[1:-1] + pp[2:]) / 3
+        path = path[gap:]
         return float(y.iloc[-1]) * np.exp(path)
 
 
@@ -305,6 +339,42 @@ def f_big_moves(cols, k: float = 2.0, window: int = 52, ks=(1, 4)) -> FeatureFn:
                 sd = r.rolling(window, min_periods=window // 2).std()
                 out[f"{c}_big{n}"] = r.where(r.abs() > k * sd, 0.0)
         return pd.DataFrame(out, index=panel.index)
+    return f
+
+
+def f_big_gaps(leaders, k: float = 1.5, window: int = 52) -> FeatureFn:
+    """Только крупные разрывы с Китаем: часть разрыва сверх k σ (σ разрыва за год), отдельно вверх и вниз."""
+    base = f_catch_up(leaders, window)
+
+    def f(panel, sid):
+        F = base(panel, sid)
+        if "gap_dev" not in F:
+            return pd.DataFrame(index=panel.index)
+        g = F["gap_dev"]
+        sd = g.rolling(window, min_periods=window // 2).std()
+        return pd.DataFrame({"gap_big_above": (g - k * sd).clip(lower=0), "gap_big_below": (g + k * sd).clip(upper=0),
+                             "lead_ret_1": F["lead_ret_1"]}, index=panel.index)
+    return f
+
+
+def f_big_gap_levels(leaders, k: float = 1.5, window: int = 52) -> FeatureFn:
+    """Только колонки крупного разрыва (для доп. признаков модели pressure)."""
+    base = f_big_gaps(leaders, k, window)
+
+    def f(panel, sid):
+        F = base(panel, sid)
+        return F[[c for c in ("gap_big_above", "gap_big_below") if c in F]]
+    return f
+
+
+def f_smooth_catch_up(leaders, span: int = 3) -> FeatureFn:
+    """Догоняние к сглаженному Китаю (EMA span недель) — меньше недельного шума."""
+    def f(panel, sid):
+        p2 = panel.copy()
+        for c in leaders:
+            if c in p2:
+                p2[c] = np.exp(log_price(p2, c).ewm(span=span, min_periods=span).mean())
+        return f_catch_up_asym(leaders)(p2, sid)
     return f
 
 

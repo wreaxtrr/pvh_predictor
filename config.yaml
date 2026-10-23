@@ -88,7 +88,7 @@ backtest:
            ridge_direct, lgbm_direct, lgbm_pool,
            catch_up_spot, big_players, lgbm_ext, futures_drift, news,
            catch_up_asym, pressure, pressure_fut, pressure_med, pressure_fut_med, analogs,
-           cost_shock, catch_up_china_big, catch_up_china_oil_big]
+           cost_shock, catch_up_china_big, catch_up_china_oil_big, big_gaps, catch_up_smooth, pressure_plus]
 
 # Ансамбли по группам горизонтов: веса на каждой дате — только по прошлому (src/pvh/stack.py)
 stack:
@@ -96,25 +96,27 @@ stack:
   min_origins: 26        # меньше года истории оценок — равные веса
   # Кандидаты — по представителю семейств: одномерные, драйверы (Китай, сырьё, рынок фьючерсов),
   # структурные, аналоги, индикатор. Деревья (lgbm_*, ridge_direct) не берём: переобучаются (см. ноутбук).
-  # cost_spread заменён на cost_shock, добавлены catch_up_china_big и catch_up_china_oil_big — прошли правило
-  # двух периодов в лаборатории идей (docs/IDEAS_LOG.md); ансамбль с ними лучше на 2017–23 и на 2024–26.
+  # cost_spread заменён на cost_shock; добавлены находки лаборатории идей (docs/IDEAS_LOG.md), прошедшие правило
+  # двух периодов: catch_up_china_big, catch_up_china_oil_big, big_gaps, catch_up_smooth, pressure_plus.
+  # Ансамбль с каждой партией находок лучше и на 2017–23, и на 2024–26.
   candidates:
     [naive, theta, arima, ar_x, catch_up_spot, catch_up_asym, catch_up_china_big, catch_up_china_oil_big, cost_shock,
      futures_drift,
-     pressure, pressure_fut, pressure_med, pressure_fut_med, analogs, post_shock, ind_macd]
+     pressure, pressure_fut, pressure_med, pressure_fut_med, analogs, post_shock, ind_macd,
+     big_gaps, catch_up_smooth, pressure_plus]
   methods: [equal, topk, inv, regime]
 
 # Финальный выбор (обоснование — notebooks/models_comparison.ipynb, раздел «Финальная модель и стратегия»):
 # прогноз — ансамбль с весами по группам горизонтов, подобранными только по прошлому:
-# sMAPE 5.78 против 5.97 у naive на 242 датах, лучше любой одиночной модели, худшее окно вдвое мягче.
+# sMAPE 5.75 против 5.97 у naive на 242 датах; худшее окно втрое мягче, чем у лучших одиночных моделей.
 forecast:
   model: ens_inv
   interval_levels: [0.8, 0.95]
 
-# Стратегия — по модели «давления» (pressure): та же оценка по рубрике жюри, что у ансамбля,
-# но выше P&L (+2.3% против +0.3% в среднем по 242 датам) и ниже просадка (src/pvh/strategy_eval.py).
+# Стратегия — по модели шагов pressure_plus (pressure + находки лаборатории): та же оценка по рубрике жюри,
+# что у ансамбля, но выше P&L и ниже просадка; лучше обычного pressure на обоих периодах (src/pvh/strategy_eval.py).
 # Позиция «вне рынка» по рубрике даёт минимум баллов (P&L = 0), поэтому порог не ставим.
 strategy:
-  model: pressure
+  model: pressure_plus
   mode: step       # step: sign(f[t] - f[t-1]); level: sign(f[t] - последняя известная цена)
   deadband: 0.0    # относительное изменение, ниже которого позиция = 0 (0.005 = 0.5%)

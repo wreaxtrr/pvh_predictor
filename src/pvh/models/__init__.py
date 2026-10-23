@@ -53,6 +53,15 @@ def _pressure(china_path="flat", group="china_external", point="mean"):
     return make
 
 
+def _pressure_plus(cfg):
+    """pressure + все находки лаборатории: крупные движения Китая и нефти, крупные разрывы с Китаем."""
+    from .pressure import Pressure
+
+    ext = _group(cfg, "china_external")
+    extra = D.combine(D.f_big_moves(ext), D.f_big_moves(_group(cfg, "oil"), ks=(4,)), D.f_big_gap_levels(ext))
+    return Pressure(ext, extra=extra)
+
+
 def _analogs(cfg):
     from .analogs import Analogs
 
@@ -121,6 +130,9 @@ _FACTORIES = {
     "cost_shock": _lin(lambda cfg: D.f_big_moves(_group(cfg, "costs"), ks=(4,)), pooled=False),
     "catch_up_china_big": _lin(lambda cfg: D.combine(D.f_catch_up_asym(_group(cfg, "china_external")),
                                                      D.f_big_moves(_group(cfg, "china_external"))), pooled=False),
+    "big_gaps": _lin(lambda cfg: D.f_big_gaps(_group(cfg, "china_external")), pooled=False),
+    "catch_up_smooth": _lin(lambda cfg: D.f_smooth_catch_up(_group(cfg, "china_external")), pooled=False),
+    "pressure_plus": _pressure_plus,
     "catch_up_china_oil_big": _lin(lambda cfg: D.combine(D.f_catch_up_asym(_group(cfg, "china_external")),
                                                          D.f_big_moves(_group(cfg, "china_external")),
                                                          D.f_big_moves(_group(cfg, "oil"), ks=(4,))), pooled=False),

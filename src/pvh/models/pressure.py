@@ -32,7 +32,12 @@ class Pressure(Forecaster):
 
     def __init__(self, leaders, china_path: str = "flat", curve_path=None, window: int = 52, min_rows: int = 104,
                  train_weeks: int | None = None, point: str = "mean", n_sims: int = 500, seed: int = 0,
-                 halflife: float | None = None, trend_damp: float = 0.8):
+                 halflife: float | None = None, trend_damp: float = 0.8, extra=None, futures_share: float = 1.0,
+                 smooth: int | None = None):
+        self.smooth = smooth                 # EMA индекса Китая (недель) — меньше недельного шума
+        self.futures_share = futures_share   # china_path="futures": какая доля наклона кривой переносится на Китай
+        self.extra = extra                # доп. признаки (функция panel, sid -> DataFrame), напр. крупные движения;
+                                          # на горизонте затухают за 4 недели (как 4-недельные изменения)
         self.halflife = halflife          # недель: больший вес свежим наблюдениям
         self.trend_damp = trend_damp      # china_path="trend": затухание тренда Китая за неделю
         self.point = point
@@ -49,7 +54,8 @@ class Pressure(Forecaster):
         cols = [c for c in self.leaders if c in hist.columns]
         if not cols:
             return pd.Series(np.nan, index=hist.index)
-        return pd.concat([log_price(hist, c) for c in cols], axis=1).mean(axis=1, skipna=False)
+        c = pd.concat([log_price(hist, c) for c in cols], axis=1).mean(axis=1, skipna=False)
+        return c.ewm(span=self.smooth, min_periods=self.smooth).mean() if self.smooth else c
 
     @staticmethod
     def _features(gap_dev, c, d, i) -> np.ndarray:
@@ -70,10 +76,12 @@ class Pressure(Forecaster):
         if self.train_weeks:
             df = df.iloc[-(self.train_weeks + 5):]
         d, c, g = df["d"].to_numpy(), df["c"].to_numpy(), df["gap_dev"].to_numpy()
+        E = (self.extra(hist, ctx.target).reindex(df.index).fillna(0.0).to_numpy(dtype=float)
+             if self.extra is not None else np.zeros((len(df), 0)))
 
         X, nxt = [], []
         for i in range(4, len(df) - 1):
-            x = self._features(g[i], c, d, i)
+            x = np.concatenate([self._features(g[i], c, d, i), E[i]])
             if np.isfinite(x).all() and np.isfinite(d[i + 1]):
                 X.append(x)
                 nxt.append(d[i + 1] - d[i])
@@ -108,7 +116,17 @@ class Pressure(Forecaster):
         if self.china_path == "futures" and self.curve_path is not None:
             from ..external.futures import implied_log_drift, load_curve
 
-            drift = implied_log_drift(load_curve(str(self.curve_path)), ctx.origin, H)
+            drift = implied_log_drift(load_curve(str(self.curve_path)), ctx.origin, H) * self.futures_share
+        elif self.china_path == "chain":
+            # Фьючерс ведёт спот на неделю: прогноз Китая на 1-ю неделю — β · изменение фьючерса за последнюю неделю
+            drift = np.zeros(H)
+            if "x_fut_V0_usd" in hist.columns:
+                f_ = log_price(hist, "x_fut_V0_usd").loc[: y.index[-1]]
+                fc = pd.DataFrame({"dc": df["c"].diff().shift(-1), "df": f_.diff()}).dropna()
+                if len(fc) > 52 and (fc["df"] ** 2).sum() > 0:
+                    beta = float((fc["dc"] * fc["df"]).sum() / (fc["df"] ** 2).sum())
+                    last_df = float(f_.diff().iloc[-1]) if np.isfinite(f_.diff().iloc[-1]) else 0.0
+                    drift[:] = beta * last_df
         elif self.china_path == "trend":
             # Китай продолжает свой тренд за 4 недели, тренд затухает (trend_damp в неделю)
             slope = (c[-1] - c[-5]) / 4 if np.isfinite(c[-5]) else 0.0
@@ -117,7 +135,7 @@ class Pressure(Forecaster):
             drift = np.zeros(H)
         g_norm = float(gmean.loc[: y.index[-1]].iloc[-1])
         c0 = c[-1]
-        if self.point == "median":
+        if self.point == "median" and E.shape[1] == 0:
             return self._simulate(clf, classes, mu, sd, (up_m, up_med), (dn_m, dn_med), size, d, c, g_norm, drift, H)[ctx.gap():]
         c_path = list(c[-5:])
         d_path = list(d[-5:])
@@ -125,7 +143,8 @@ class Pressure(Forecaster):
         for h in range(1, H + 1):
             i = len(d_path) - 1
             gdev = (d_path[i] - c_path[i]) - g_norm
-            x = self._features(gdev, np.array(c_path), np.array(d_path), i)
+            x = np.concatenate([self._features(gdev, np.array(c_path), np.array(d_path), i),
+                                E[-1] * max(0.0, 1 - (h - 1) / 4)])
             p = clf.predict_proba(((x - mu) / sd).reshape(1, -1))[0]
             pu = p[classes.index(1)] if 1 in classes else 0.0
             pd_ = p[classes.index(-1)] if -1 in classes else 0.0
