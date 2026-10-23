@@ -30,7 +30,8 @@ def log_price(panel: pd.DataFrame, sid: str) -> pd.Series:
 
 class DirectLinear(Forecaster):
     def __init__(self, features: FeatureFn, name: str, pool=(), shrink: float = 0.05, winsor: float = 0.01,
-                 min_rows: int = 40):
+                 min_rows: int = 40, halflife: float | None = None):
+        self.halflife = halflife        # недель: вес строки = 0.5^(возраст / halflife); None — все равны
         self.features = features
         self.name = name
         self.pool = list(pool)
@@ -55,7 +56,7 @@ class DirectLinear(Forecaster):
         cols = list(x_now.columns)
         preds, coefs = {}, {}
         for h in range(1, ctx.horizon + ctx.gap() + 1):
-            Xs, ys = [], []
+            Xs, ys, ages = [], [], []
             for sid, F in feats.items():
                 ly = np.log(hist[sid].where(hist[sid] > 0)).interpolate(limit_area="inside", limit=4)
                 y = ly.shift(-h) - ly
@@ -63,6 +64,7 @@ class DirectLinear(Forecaster):
                 if ok.any():
                     Xs.append(F[ok].to_numpy(dtype=float))
                     ys.append(y[ok].to_numpy(dtype=float))
+                    ages.append(((t_last - F.index[ok]).days / 7.0).to_numpy())
             if not Xs or x_now.isna().any(axis=None):
                 preds[h], coefs[h] = 0.0, np.zeros(len(cols))
                 continue
@@ -76,9 +78,11 @@ class DirectLinear(Forecaster):
             mu, sd = X.mean(axis=0), X.std(axis=0)
             sd[sd == 0] = 1.0
             Z = (X - mu) / sd
-            # Ridge без свободного члена: (Z'Z + λI)^-1 Z'y, λ = shrink · n
-            lam = self.shrink * len(Y)
-            beta = np.linalg.solve(Z.T @ Z + lam * np.eye(Z.shape[1]), Z.T @ Y)
+            # Ridge без свободного члена: (Z'WZ + λI)^-1 Z'Wy, λ = shrink · (сумма весов)
+            w = 0.5 ** (np.concatenate(ages) / self.halflife) if self.halflife else np.ones(len(Y))
+            lam = self.shrink * w.sum()
+            Zw = Z * w[:, None]
+            beta = np.linalg.solve(Z.T @ Zw + lam * np.eye(Z.shape[1]), Zw.T @ Y)
             z_now = (x_now.to_numpy(dtype=float)[0] - mu) / sd
             preds[h], coefs[h] = float(z_now @ beta), beta
         return preds, pd.DataFrame(coefs, index=cols).T.rename_axis("h")
@@ -286,6 +290,21 @@ def f_catch_up_asym(leaders, window: int = 52) -> FeatureFn:
         F.insert(0, "gap_above", g.clip(lower=0))
         F.insert(1, "gap_below", g.clip(upper=0))
         return F
+    return f
+
+
+def f_big_moves(cols, k: float = 2.0, window: int = 52, ks=(1, 4)) -> FeatureFn:
+    """Только крупные движения ряда: изменение за n недель, если оно больше k σ (σ — за прошлый год), иначе 0.
+    Найдено в лаборатории идей (docs/IDEAS_LOG.md): мелкие движения Китая и сырья — шум, крупные — сигнал."""
+    def f(panel, sid):
+        out = {}
+        for c in [c for c in cols if c in panel.columns]:
+            lp = log_price(panel, c)
+            for n in ks:
+                r = lp.diff(n)
+                sd = r.rolling(window, min_periods=window // 2).std()
+                out[f"{c}_big{n}"] = r.where(r.abs() > k * sd, 0.0)
+        return pd.DataFrame(out, index=panel.index)
     return f
 
 

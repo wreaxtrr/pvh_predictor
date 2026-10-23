@@ -239,6 +239,8 @@ MODEL_INFO = {
     "pressure_med": ("структурные", "pressure, но медиана 500 симулированных траекторий (под sMAPE)"),
     "pressure_fut_med": ("структурные", "pressure_fut, медиана 500 траекторий"),
     "analogs": ("структурные", "медианный путь 15 самых похожих исторических ситуаций по 35 рядам ПВХ"),
+    "cost_shock": ("лаборатория идей", "себестоимость только при крупных скачках нафты и этилена (>2σ за 4 недели)"),
+    "catch_up_china_big": ("лаборатория идей", "догоняние Китая + только крупные движения китайского спота и фьючерса (>2σ)"),
     "ens_regime": ("ансамбль", "веса по прошлым датам с похожей волатильностью (штиль/турбулентность)"),
     "ens_equal": ("ансамбль", "равные веса всех кандидатов"),
     "ens_topk": ("ансамбль", "в каждой группе горизонтов 3 лучших по прошлому, поровну"),
@@ -293,3 +295,83 @@ def plot_aligned(panel: pd.DataFrame, target_col: str, cols: dict[str, str], sin
     ax.legend(fontsize=8.5, loc="upper left")
     fig.tight_layout()
     return fig, pd.DataFrame(rows)
+
+
+def dm_table(records: pd.DataFrame, models, baseline: str = "naive", lag: int = 6) -> pd.DataFrame:
+    """Тест Диболда–Мариано против baseline по sMAPE на датах отсечки (HAC-дисперсия: 13-недельные окна
+    с шагом 2 недели перекрываются). t < −2 — выигрыш статистически значим."""
+    w = per_origin(records).pivot(index="origin", columns="model", values="smape")
+    rows = []
+    for m in models:
+        d = (w[m] - w[baseline]).dropna().to_numpy()
+        n, mu = len(d), d.mean()
+        e = d - mu
+        s = e @ e / n + 2 * sum((1 - k / (lag + 1)) * (e[k:] @ e[:-k]) / n for k in range(1, lag + 1))
+        rows.append({"модель": m, f"Δ sMAPE к {baseline}": mu, "t": mu / np.sqrt(s / n),
+                     "худшее окно": d.max(), "лучшее окно": d.min()})
+    return pd.DataFrame(rows).set_index("модель").round(3)
+
+
+def plot_final_ensemble(df: pd.DataFrame, panel_y: pd.Series, origin, members: dict, title: str,
+                        history_weeks: int = 39):
+    """Боевой прогноз ансамбля: интервалы, прогнозы всех членов (тонкие серые) и позиции стратегии."""
+    o = pd.Timestamp(origin)
+    hist = panel_y.loc[o - pd.Timedelta(weeks=history_weeks): o].dropna()
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 5.6), sharex=True, gridspec_kw={"height_ratios": [4, 1]})
+    ax.plot(hist.index, hist.values, color=INK, lw=1.8, label="история")
+    ax.fill_between(df["week_start"], df["lo_95"], df["hi_95"], color=MODEL, alpha=0.10, lw=0, label="95%")
+    ax.fill_between(df["week_start"], df["lo_80"], df["hi_80"], color=MODEL, alpha=0.20, lw=0, label="80%")
+    for m, f in members.items():
+        ax.plot(df["week_start"], f, color=MUTED, lw=0.8, alpha=0.8)
+    ax.plot([], [], color=MUTED, lw=0.8, label="члены ансамбля")
+    ax.plot(df["week_start"], df["forecast"], color=MODEL, lw=2.4, label="ансамбль (сдача)")
+    ax.axvline(o, color=MUTED, ls=":")
+    ax.set_title(title, loc="left")
+    ax.legend(loc="upper left", fontsize=8.5, ncol=2)
+    pos = df["position"].to_numpy()
+    ax2.bar(df["week_start"], pos, width=5, color=[GOOD if p > 0 else BAD if p < 0 else MUTED for p in pos])
+    ax2.set_yticks([-1, 0, 1], ["продаём", "вне рынка", "покупаем"])
+    ax2.set_ylim(-1.4, 1.4)
+    ax2.set_title("Стратегия: позиция на неделю", loc="left", fontsize=10)
+    ax2.tick_params(axis="x", labelrotation=30, labelsize=8)
+    fig.tight_layout()
+    return fig
+
+
+CHAIN_NODES = {   # подпись → имя ряда оргов или внешняя колонка панели
+    "Brent": "Ice Brent month 1 weekly avg", "Нафта": "Нафта CIF NWE, $/тн", "Этилен Китай": "Ethylene CFR Shanghai",
+    "Коксующийся уголь": "x_fut_JM0_close", "Кокс": "x_fut_J0_close", "Метанол": "x_fut_MA0_close",
+    "Каустик": "x_fut_SH0_close", "PP фьючерс": "x_fut_PP0_close", "Арматура": "x_fut_RB0_close",
+    "ПВХ фьючерс Китай": "x_fut_V0_usd", "ПВХ спот Китай": "x_spot_V_usd",
+    "ПВХ Ex-Nanjing": "PVC Semi Rigid Grade K67 Ex-Nanjing", "ПВХ CFR Shanghai": "PVC Pipe Grade CFR Shanghai",
+    "USD/CNY": "x_fx_DEXCHUS", "USD/KZT": "x_fx_USDKZT",
+}
+
+
+def lead_lag_network(panel: pd.DataFrame, nodes: dict[str, str], since="2019-01-01", max_lag: int = 4,
+                     min_t: float = 3.0) -> pd.DataFrame:
+    """Связи «A ведёт B»: корреляция недельных лог-изменений B(t) и A(t−k), k = 1..max_lag.
+    Оставляем значимые (t > min_t), у которых обратная связь заметно слабее."""
+    lp = pd.DataFrame({k: np.log(panel[v].where(panel[v] > 0)).ffill(limit=2) for k, v in nodes.items()
+                       if v in panel.columns}).loc[since:]
+    r = lp.diff()
+
+    def corr(a, b, k):
+        x, y = r[a].shift(k), r[b]
+        m = x.notna() & y.notna()
+        return (float(np.corrcoef(x[m], y[m])[0, 1]), int(m.sum())) if m.sum() > 52 else (np.nan, 0)
+
+    rows = []
+    for a in r.columns:
+        for b in r.columns:
+            if a == b:
+                continue
+            lags = {k: corr(a, b, k) for k in range(1, max_lag + 1)}
+            k = max(lags, key=lambda j: abs(lags[j][0]) if np.isfinite(lags[j][0]) else -1)
+            c, n = lags[k]
+            back = max(abs(corr(b, a, j)[0]) for j in range(1, max_lag + 1))
+            rows.append({"кто ведёт": a, "кого": b, "лаг, нед": k, "corr": c, "одновременно": corr(a, b, 0)[0],
+                         "обратно": back, "t": abs(c) * np.sqrt(n), "недель": n})
+    t = pd.DataFrame(rows)
+    keep = (t["t"] > min_t) & (t["corr"].abs() > t["обратно"] + 0.05)
+    return t[keep].sort_values("t", ascending=False).round(3).reset_index(drop=True)

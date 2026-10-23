@@ -140,7 +140,16 @@ def make_forecast(panel: pd.DataFrame, cfg: dict, model_name: str, origin, targe
     for c in iv.columns:
         df[c] = iv[c].to_numpy()
     st = cfg["strategy"]
-    df["position"] = positions_from_forecast(f, last, st["deadband"], st["mode"])
+    # Стратегию можно строить по другой модели, чем точечный прогноз (см. config.yaml: strategy.model)
+    sm = st.get("model") or model_name
+    if sm == model_name:
+        fs = f
+    else:
+        if sm not in ctx.cache:
+            ctx.cache[sm] = np.asarray(build_model(sm, cfg).predict(ctx), dtype=float)
+        fs = ctx.cache[sm]
+    df["position"] = positions_from_forecast(fs, last, st["deadband"], st["mode"])
+    df["strategy_model"] = sm
     for name, mf in ctx.cache.items():  # прогнозы членов ансамбля — для графиков и отчёта
         if name != model_name and not name.startswith("_"):
             df[f"m_{name}"] = mf

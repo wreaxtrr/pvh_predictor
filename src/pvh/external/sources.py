@@ -225,32 +225,72 @@ NEWS_NICHES = {
 }
 
 
-def _gdelt(query: str, mode: str, start, end, retries: int = 6) -> pd.DataFrame:
+def _gdelt(query: str, mode: str, start, end, retries: int = 6, pause: float = 60.0) -> pd.DataFrame:
     url = "https://api.gdeltproject.org/api/v2/doc/doc"
     params = {"query": query, "mode": mode, "format": "csv", "timelinesmooth": 0,
               "startdatetime": pd.Timestamp(start).strftime("%Y%m%d000000"),
-              "enddatetime": pd.Timestamp(end).strftime("%Y%m%d235959")}
+              "enddatetime": pd.Timestamp(end).strftime("%Y%m%d235959")}   # дата публикации — не позже отсечки
     for attempt in range(retries):
-        r = requests.get(url, params=params, timeout=90)
+        r = requests.get(url, params=params, timeout=120)
         text = r.text.lstrip("\ufeff")            # GDELT отдаёт CSV с BOM
         if r.status_code == 200 and text.startswith("Date"):
             return pd.read_csv(io.StringIO(text))
-        time.sleep(8 * (attempt + 1))          # GDELT ограничивает частоту запросов
+        time.sleep(pause * (attempt + 1))          # GDELT жёстко ограничивает частоту запросов
     raise RuntimeError(f"GDELT не ответил: {r.status_code} {r.text[:120]}")
 
 
-def fetch_news_gdelt(cutoff, out: Path, start="2017-01-01", niches=NEWS_NICHES) -> pd.DataFrame:
-    frames = []
+def fetch_news_gdelt(cutoff, out: Path, start="2017-01-01", niches=NEWS_NICHES, pause: float = 60.0) -> pd.DataFrame:
+    """Инкрементально: уже скачанные ряды не перезапрашиваем, файл сохраняется после каждой ниши."""
+    have = pd.read_csv(out, parse_dates=["date"]) if Path(out).exists() else pd.DataFrame(columns=["date", "series", "value"])
     for key, q in niches.items():
+        for mode, suffix in (("timelinevolraw", "vol"), ("timelinetone", "tone")):
+            name = f"news_{key}_{suffix}"
+            if name in set(have["series"]):
+                continue
+            try:
+                df = _gdelt(q, mode, start, cutoff, pause=pause)
+            except Exception as e:
+                warnings.warn(f"новости {name}: {e}")
+                continue
+            if suffix == "vol":
+                v = df.pivot_table(index="Date", columns="Series", values="Value", aggfunc="sum")
+                share = v["Article Count"] / v["Total Monitored Articles"].replace(0, np.nan) * 1e6
+                part = pd.DataFrame({"date": pd.to_datetime(share.index), "series": name, "value": share.to_numpy()})
+            else:
+                part = pd.DataFrame({"date": pd.to_datetime(df["Date"]), "series": name, "value": df["Value"]})
+            have = cut(pd.concat([have, part], ignore_index=True), cutoff)
+            _save(have, out)
+            time.sleep(pause)
+    return have
+
+
+# Дополнительные ряды для лаборатории идей (src/pvh/idea_lab.py): мировая экономика, «плацебо», погода.
+FUTURES_EXTRA = {"CU0": "медь (SHFE)", "AU0": "золото (SHFE)", "SC0": "нефть (INE, юани)"}
+
+
+def fetch_extra(cutoff, out: Path, start="2015-01-01") -> pd.DataFrame:
+    import akshare as ak
+
+    frames = []
+    for sym in FUTURES_EXTRA:
         try:
-            vol = _gdelt(q, "timelinevolraw", start, cutoff)
-            v = vol.pivot_table(index="Date", columns="Series", values="Value", aggfunc="sum")
-            share = v["Article Count"] / v["Total Monitored Articles"].replace(0, np.nan) * 1e6
-            frames.append(pd.DataFrame({"date": share.index, "series": f"news_{key}_vol", "value": share.to_numpy()}))
-            time.sleep(6)
-            tone = _gdelt(q, "timelinetone", start, cutoff)
-            frames.append(pd.DataFrame({"date": tone["Date"], "series": f"news_{key}_tone", "value": tone["Value"]}))
-            time.sleep(6)
+            df = _retry(lambda: ak.futures_main_sina(symbol=sym)).rename(columns={"日期": "date", "收盘价": "close"})
+            frames.append(pd.DataFrame({"date": df["date"], "series": f"fut_{sym}_close",
+                                        "value": pd.to_numeric(df["close"], errors="coerce")}))
         except Exception as e:
-            warnings.warn(f"новости {key}: {e}")
-    return _save(cut(pd.concat(frames, ignore_index=True), cutoff), out)
+            warnings.warn(f"{sym}: {e}")
+        time.sleep(0.5)
+    try:   # биткоин — плацебо: к ПВХ отношения не имеет
+        frames.append(_fred("CBBTCUSD").assign(series="fx_BTC"))
+    except Exception as e:
+        warnings.warn(f"BTC: {e}")
+    try:   # средняя дневная температура в Алматы (стройсезон в Казахстане)
+        url = ("https://archive-api.open-meteo.com/v1/archive?latitude=43.25&longitude=76.95"
+               f"&start_date={pd.Timestamp(start).date()}&end_date={pd.Timestamp(cutoff).date()}"
+               "&daily=temperature_2m_mean&timezone=UTC")
+        js = requests.get(url, timeout=120).json()["daily"]
+        frames.append(pd.DataFrame({"date": js["time"], "series": "wx_almaty_temp", "value": js["temperature_2m_mean"]}))
+    except Exception as e:
+        warnings.warn(f"погода: {e}")
+    df = pd.concat(frames, ignore_index=True)
+    return _save(cut(df, cutoff), out)

@@ -33,6 +33,41 @@ cells = [
     code("summary = R.summary_table(rec)\nsummary.insert(0, 'группа', [R.MODEL_INFO.get(m, ('', ''))[0] for m in summary.index])\nsummary"),
     code("fig = R.plot_gain_heatmap(R.horizon_gain(rec).loc[summary.index], 'Выигрыш к naive по группам горизонтов, п.п. sMAPE')"),
     code("fig = R.plot_gain_heatmap(R.regime_gain(rec).loc[summary.index], 'Выигрыш к naive по периодам рынка, п.п. sMAPE')"),
+    md("## Финальная модель и стратегия\n\n"
+       "**Прогноз** — `ens_inv`: ансамбль кандидатов с весами по группам горизонтов, подобранными только по "
+       "прошлому. Точность — как у лучшей одиночной модели, но худшее окно вдвое мягче; конкретную модель задним "
+       "числом не выбираем.\n\n**Стратегия** — шаговое правило по модели `pressure`: по рубрике жюри та же оценка, "
+       "что у ансамбля, но выше P&L и ниже просадка. «Вне рынка» по рубрике даёт минимум баллов (P&L = 0).\n\n"
+       "Честно: выигрыш у naive по точности статистически не значим (t ≈ −1.3) — рынок близок к случайному "
+       "блужданию; ценность модели — в шоках и в направлении для стратегии."),
+    code("R.dm_table(rec, ['ens_inv', 'ens_equal', 'ens_regime', 'pressure', 'pressure_fut', 'catch_up_spot', 'cost_spread'])"),
+    code("from pvh.models import Context\nfrom pvh.data import history_until\nfrom pvh.pipeline import stack_forecast\n"
+         "fm = cfg['forecast']['model']\nq = residual_quantiles(rec, fm)\n"
+         "final, last = make_forecast(panel, cfg, fm, ORIGIN, T, q, rec)\n"
+         "ctx = Context(history_until(panel, ORIGIN), T, ORIGIN, cfg['horizon'])\nstack_forecast(ctx, cfg, fm[4:], rec)\n"
+         "members = {m: ctx.cache[m] for m in ctx.cache if not m.startswith('_')}\n"
+         "R.plot_final_ensemble(final, y, ORIGIN, members, f'Сдача: {fm}, стратегия по {cfg[\"strategy\"][\"model\"]}'); plt.show()\n"
+         "w = ctx.cache['_weights'].T; w.columns = ['h1–2', 'h3–6', 'h7–13']\n"
+         "w['прогноз h13'] = [members[m][12] for m in w.index]; w.sort_values('прогноз h13').round(3)"),
+    code("final[['week_start', 'horizon', 'forecast', 'lo_80', 'hi_80', 'lo_95', 'hi_95', 'position']].round(4)"),
+    md("### Как выбиралось правило стратегии\n\n"
+       "Баллы рубрики на каждой дате бэктеста (середины диапазонов): 2.5 — P&L ниже buy & hold или в минус; "
+       "7.5 — лучше buy & hold, но просадка не ниже; 12.5 — лучше и по P&L, и по просадке."),
+    code("from pvh.strategy_eval import evaluate, summarize\n"
+         "ev = evaluate(rec, ['ens_inv', 'ens_equal', 'pressure', 'pressure_fut', 'catch_up_spot'], "
+         "[m for m in cfg['stack']['candidates'] if m in set(rec.model)])\nsummarize(ev).head(15)"),
+    md("## Лаборатория идей\n\n"
+       "Цикл «идея → проверка → журнал» (docs/IDEAS_LOG.md). Правило «работает» зафиксировано до проверки: "
+       "выигрыш и на 2017–2023, и отдельно на 2024–2026, сильнее, чем у 95% плацебо (случайный шум). "
+       "Плацебо (фаза Луны, биткоин, золото, «Достык догоняет золото») все отсеялись — фильтр работает."),
+    code("import os\nfor f, title in [('ideas_verdicts.csv', 'Новые признаки (A — сама, B — в ансамбле, C — поверх ядра)'),\n"
+         "                 ('ensemble_ideas.csv', 'Как собирать прогноз (против сдачи ens_inv)'),\n"
+         "                 ('variant_ideas.csv', 'Как модель учится (вариант против базовой модели)')]:\n"
+         "    p = resolve(cfg['paths']['outputs']) / f\n"
+         "    if p.exists():\n"
+         "        t = pd.read_csv(p, index_col=0)\n"
+         "        print(f'{title}: проверено {len(t)}, работает {t[\"вердикт\"].astype(str).str.startswith(\"работает\").sum()}')\n"
+         "        display(t.drop(columns=[c for c in ['гипотеза'] if c in t]))"),
     md("## Сторонние котировки ПВХ, подогнанные под наши\n\n"
        "Цены оргов анонимизированы, поэтому внешний ряд сравним только с точностью до масштаба: умножаем его "
        "на коэффициент так, чтобы в среднем совпасть с нашим рядом (по истории до отсечки). "
@@ -48,6 +83,14 @@ cells = [
          "    if r: rows.append({'ряд': c, **{f'лаг {k}': v for k, v in r['corr_ret_lag'].items()}, 'недель': r['n']})\n"
          "rel = pd.DataFrame(rows).set_index('ряд')\nrel['макс |corr| при лаге≥1'] = rel[[f'лаг {k}' for k in range(1, 5)]].abs().max(axis=1)\n"
          "rel.sort_values('макс |corr| при лаге≥1', ascending=False).round(3)"),
+    md("### Цепочка: как цена доходит до Достыка\n\n"
+       "Связи «A ведёт B» по недельным изменениям с 2019 г. (значимые, обратная связь слабее). "
+       "Главная цепочка: фьючерс ПВХ DCE → (1 нед.) спот ПВХ Китай → (1 нед.) Достык; уголь/кокс/метанол "
+       "(себестоимость карбидного ПВХ) и полипропилен ведут китайский ПВХ на неделю."),
+    code("from pvh.data import resolve_names\n"
+         "nodes = {k: (v if v.startswith('x_') else (resolve_names(long, [v]) or [None])[0]) for k, v in R.CHAIN_NODES.items()}\n"
+         "nodes['Достык'] = T\nnet = R.lead_lag_network(panel, {k: v for k, v in nodes.items() if v})\n"
+         "print('Кто ведёт Достык:'); display(net[net['кого'] == 'Достык'])\nnet.head(30)"),
     md("## Модели по отдельности\n\nПорядок — по среднему sMAPE (лучшие сверху)."),
     code("def show(model):\n"
          "    grp, about = R.MODEL_INFO.get(model, ('', ''))\n"

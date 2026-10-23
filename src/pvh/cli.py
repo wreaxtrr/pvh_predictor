@@ -159,6 +159,7 @@ def cmd_fetch_external(cfg, args):
         "spot": lambda: src.fetch_spot_100ppi(cutoff, d / "spot_100ppi.csv"),
         "positions": lambda: src.fetch_positions_sina(cutoff, d / "positions_V.csv", d / "dominant_contracts.csv"),
         "news": lambda: src.fetch_news_gdelt(cutoff, d / "news_gdelt.csv"),
+        "extra": lambda: src.fetch_extra(cutoff, d / "extra.csv"),
     }
     for name in (args.only.split(",") if args.only else steps):
         t0 = time.time()
@@ -201,7 +202,7 @@ def main(argv=None):
     ra.add_argument("--first-origin")
     ra.add_argument("--model")
     fe = sub.add_parser("fetch-external", parents=[common], help="скачать внешние ряды (Sina, 100ppi, FRED, ЦБ) до отсечки")
-    fe.add_argument("--only", help="futures,macro,spot,positions,news")
+    fe.add_argument("--only", help="futures,macro,spot,positions,news,extra")
 
     args = p.parse_args(argv)
     cfg = load_config(args.config)

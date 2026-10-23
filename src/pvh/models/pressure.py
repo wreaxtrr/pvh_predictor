@@ -31,7 +31,10 @@ class Pressure(Forecaster):
     name = "pressure"
 
     def __init__(self, leaders, china_path: str = "flat", curve_path=None, window: int = 52, min_rows: int = 104,
-                 train_weeks: int | None = None, point: str = "mean", n_sims: int = 500, seed: int = 0):
+                 train_weeks: int | None = None, point: str = "mean", n_sims: int = 500, seed: int = 0,
+                 halflife: float | None = None, trend_damp: float = 0.8):
+        self.halflife = halflife          # недель: больший вес свежим наблюдениям
+        self.trend_damp = trend_damp      # china_path="trend": затухание тренда Китая за неделю
         self.point = point
         self.n_sims = n_sims
         self.seed = seed
@@ -77,11 +80,12 @@ class Pressure(Forecaster):
         if len(X) < self.min_rows or not np.isfinite(g[-1]) or not np.isfinite(c[-5:]).all():
             return np.repeat(last, ctx.horizon)
         X, nxt = np.array(X), np.array(nxt)
+        sw = 0.5 ** (np.arange(len(nxt))[::-1] / self.halflife) if self.halflife else None
         cls = np.where(nxt > STEP, 1, np.where(nxt < -STEP, -1, 0))
         mu, sd = X.mean(axis=0), X.std(axis=0)
         sd[sd == 0] = 1.0
         Z = (X - mu) / sd
-        clf = LogisticRegression(C=0.5, max_iter=500).fit(Z, cls)
+        clf = LogisticRegression(C=0.5, max_iter=500).fit(Z, cls, sample_weight=sw)
         classes = list(clf.classes_)
 
         # Размер шага: отдельно вверх и вниз (асимметрия), от силы давления
@@ -89,7 +93,7 @@ class Pressure(Forecaster):
             if mask.sum() < 20:
                 return None, float(np.median(np.abs(nxt))) if len(nxt) else 0.0
             A = np.column_stack([np.abs(X[mask, 0]), np.abs(X[mask, 1]), np.abs(X[mask, 3])])
-            m = LinearRegression().fit(A, np.abs(nxt[mask]))
+            m = LinearRegression().fit(A, np.abs(nxt[mask]), sample_weight=None if sw is None else sw[mask])
             return m, float(np.median(np.abs(nxt[mask])))
         up_m, up_med = size_model(cls == 1, 1)
         dn_m, dn_med = size_model(cls == -1, -1)
@@ -105,6 +109,10 @@ class Pressure(Forecaster):
             from ..external.futures import implied_log_drift, load_curve
 
             drift = implied_log_drift(load_curve(str(self.curve_path)), ctx.origin, H)
+        elif self.china_path == "trend":
+            # Китай продолжает свой тренд за 4 недели, тренд затухает (trend_damp в неделю)
+            slope = (c[-1] - c[-5]) / 4 if np.isfinite(c[-5]) else 0.0
+            drift = np.cumsum(slope * self.trend_damp ** np.arange(1, H + 1))
         else:
             drift = np.zeros(H)
         g_norm = float(gmean.loc[: y.index[-1]].iloc[-1])

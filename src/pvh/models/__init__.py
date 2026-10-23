@@ -117,6 +117,10 @@ _FACTORIES = {
     "pressure_med": _pressure("flat", point="median"),
     "pressure_fut_med": _pressure("futures", point="median"),
     "analogs": _analogs,
+    # --- найдено в лаборатории идей: важны только крупные движения (docs/IDEAS_LOG.md)
+    "cost_shock": _lin(lambda cfg: D.f_big_moves(_group(cfg, "costs"), ks=(4,)), pooled=False),
+    "catch_up_china_big": _lin(lambda cfg: D.combine(D.f_catch_up_asym(_group(cfg, "china_external")),
+                                                     D.f_big_moves(_group(cfg, "china_external"))), pooled=False),
     "futures_drift": _futures,
     # --- комбинации
     "comb": lambda cfg: Ensemble(["naive", "holt_damped", "theta"], builder=lambda n: build_model(n, cfg), name="comb"),
