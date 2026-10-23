@@ -1,23 +1,62 @@
 """Реестр моделей: имя из конфига → объект с методом predict(ctx).
 
 Чтобы добавить модель: напишите класс с predict(ctx) -> np.ndarray (или _forecast для
-SeriesForecaster) и добавьте строку в _FACTORIES.
+SeriesForecaster, или функцию признаков для DirectLinear) и добавьте строку в _FACTORIES.
+Группы рядов (china, costs, ...) задаются в config.yaml именами и разрешаются в series_id при загрузке.
 """
 from __future__ import annotations
 
 from ..config import resolve
+from . import direct as D
 from .base import Context, Forecaster, SeriesForecaster
+from .direct import DirectLinear
 from .ensemble import Ensemble
 from .ml import DEFAULT_TRAIN_H, DirectML
-from .stats import SES, Drift, Holt, Naive, SeasonalNaive, Theta
+from .stats import ARIMA, SES, Drift, Holt, Naive, SeasonalNaive, Theta
 
 
-def _direct(kind):
+def _group(cfg, name) -> list[str]:
+    ids = cfg.get("group_ids", {})
+    return ids[name] if name in ids else cfg.get("groups", {}).get(name, [])
+
+
+def _pool(cfg) -> list[str]:
+    pool = cfg.get("models", {}).get("pool", [])
+    return pool if isinstance(pool, list) else []
+
+
+def _direct(kind, pool=False, external=False):
     def make(cfg):
         m = cfg.get("models", {})
-        return DirectML(kind, drivers=m.get("drivers", []), pool=m.get("pool", []),
+        drivers = list(m.get("drivers", []))
+        if external:
+            drivers += _group(cfg, "external_drivers")
+        return DirectML(kind, drivers=drivers, pool=_pool(cfg) if pool else [],
                         train_horizons=m.get("ml_train_horizons") or DEFAULT_TRAIN_H)
     return make
+
+
+def _lin(features, pooled=True):
+    """DirectLinear; pooled=True — учимся на цели и всех недельных рядах ПВХ."""
+    def make(cfg):
+        return DirectLinear(features(cfg), name="", pool=_pool(cfg) if pooled else [])
+    return make
+
+
+def _pressure(china_path="flat", group="china_external", point="mean"):
+    def make(cfg):
+        from .pressure import Pressure
+
+        curve = resolve(cfg["models"]["futures_curve"])
+        return Pressure(_group(cfg, group), china_path=china_path, curve_path=curve if curve.exists() else None,
+                        point=point)
+    return make
+
+
+def _analogs(cfg):
+    from .analogs import Analogs
+
+    return Analogs(pool=_pool(cfg))
 
 
 def _futures(cfg):
@@ -33,18 +72,54 @@ def _ensemble(cfg):
 
 
 _FACTORIES = {
+    # --- бейзлайны (бенчмарки оргов)
     "naive": lambda cfg: Naive(),
     "drift": lambda cfg: Drift(),
+    "holt": lambda cfg: Holt(log=False),          # как бенчмарк оргов (в уровнях)
+    "ar_x": _lin(lambda cfg: D.f_arx(_group(cfg, "arx")), pooled=False),
+    # --- одномерные
     "snaive": lambda cfg: SeasonalNaive(),
     "ses": lambda cfg: SES(),
-    "holt": lambda cfg: Holt(log=False),          # как бенчмарк оргов (в уровнях)
     "holt_log": lambda cfg: Holt(log=True),
     "holt_damped": lambda cfg: Holt(damped=True),
     "theta": lambda cfg: Theta(),
-    "comb": lambda cfg: Ensemble(["naive", "holt_damped", "theta"], builder=lambda n: build_model(n, cfg), name="comb"),
+    "arima": lambda cfg: ARIMA(),
+    "mean_revert": _lin(lambda cfg: D.f_mean_revert()),
+    # --- драйверы и шоки
+    "catch_up_china": _lin(lambda cfg: D.f_catch_up(_group(cfg, "china")), pooled=False),
+    "cost_spread": _lin(lambda cfg: D.f_cost(_group(cfg, "costs")), pooled=False),
+    "post_shock": _lin(lambda cfg: D.f_post_shock()),
+    # --- индикаторы трейдинга (стандартные параметры)
+    "ind_mom4": _lin(lambda cfg: D.f_momentum(4)),
+    "ind_mom13": _lin(lambda cfg: D.f_momentum(13)),
+    "ind_ma_cross": _lin(lambda cfg: D.f_ma_cross(4, 13)),
+    "ind_macd": _lin(lambda cfg: D.f_macd(12, 26, 9)),
+    "ind_rsi": _lin(lambda cfg: D.f_rsi(14)),
+    "ind_bollinger": _lin(lambda cfg: D.f_bollinger(20, 2.0)),
+    "ind_breakout": _lin(lambda cfg: D.f_breakout(20)),
+    # --- тех. анализ
+    "ta_trend": _lin(lambda cfg: D.f_trend(13)),
+    "ta_levels": _lin(lambda cfg: D.f_support_resistance(52, 4), pooled=False),
+    # --- ML
     "ridge_direct": _direct("ridge"),
     "lgbm_direct": _direct("lgbm"),
+    "lgbm_pool": _direct("lgbm", pool=True),
+    # --- внешние данные (колонки x_* появляются в панели, если есть файлы в data/external)
+    "catch_up_spot": _lin(lambda cfg: D.f_catch_up(_group(cfg, "china_external")), pooled=False),
+    "big_players": _lin(lambda cfg: D.combine(D.f_columns(_group(cfg, "positions")),
+                                              D.f_columns(_group(cfg, "positions"), "chg4")), pooled=False),
+    "lgbm_ext": _direct("lgbm", external=True),
+    "news": _lin(lambda cfg: D.f_news(cfg.get("news_niches", [])), pooled=False),
+    # --- структурные модели ступенчатой цены (цепочка «фьючерс → спот Китай → Достык»)
+    "catch_up_asym": _lin(lambda cfg: D.f_catch_up_asym(_group(cfg, "china_external")), pooled=False),
+    "pressure": _pressure("flat"),
+    "pressure_fut": _pressure("futures"),
+    "pressure_med": _pressure("flat", point="median"),
+    "pressure_fut_med": _pressure("futures", point="median"),
+    "analogs": _analogs,
     "futures_drift": _futures,
+    # --- комбинации
+    "comb": lambda cfg: Ensemble(["naive", "holt_damped", "theta"], builder=lambda n: build_model(n, cfg), name="comb"),
     "ensemble": _ensemble,
 }
 

@@ -39,7 +39,7 @@ class DirectML(Forecaster):
                 return LGBMRegressor(
                     n_estimators=200, learning_rate=0.05, num_leaves=7, min_child_samples=20,
                     subsample=0.8, subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0,
-                    random_state=0, verbose=-1,
+                    random_state=0, verbose=-1, n_jobs=1,
                 )
             except ImportError:
                 from sklearn.ensemble import HistGradientBoostingRegressor

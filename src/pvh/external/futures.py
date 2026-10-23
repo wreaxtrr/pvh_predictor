@@ -78,9 +78,9 @@ class FuturesDrift(Forecaster):
         return float(y.iloc[-1]) * np.exp(self.beta * drift)
 
 
-def fetch_pvc_futures_sina(first_year: int, last_year: int, out_path: str | Path, retries: int = 3,
+def fetch_pvc_futures_sina(first_year: int, last_year: int, out_path: str | Path, cutoff, retries: int = 3,
                            pause: float = 1.0) -> pd.DataFrame:
-    """Скачивает дневные котировки всех контрактов V{yy}{mm} за годы поставки [first_year, last_year]."""
+    """Дневные котировки всех контрактов V{yy}{mm} за годы поставки [first_year, last_year], строго до cutoff."""
     import akshare as ak
 
     frames, failed = [], []
@@ -91,8 +91,9 @@ def fetch_pvc_futures_sina(first_year: int, last_year: int, out_path: str | Path
                 try:
                     df = ak.futures_zh_daily_sina(symbol=sym)
                     if df is not None and not df.empty:
-                        frames.append(pd.DataFrame({"date": pd.to_datetime(df["date"]), "contract": sym,
-                                                    "close": pd.to_numeric(df["close"], errors="coerce")}))
+                        d = pd.DataFrame({"date": pd.to_datetime(df["date"]), "contract": sym,
+                                          "close": pd.to_numeric(df["close"], errors="coerce")})
+                        frames.append(d[d["date"] <= pd.Timestamp(cutoff)])
                     break
                 except Exception:
                     time.sleep(pause * (attempt + 1))

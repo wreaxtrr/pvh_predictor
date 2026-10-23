@@ -12,7 +12,8 @@ def load_config(path: str | Path | None = None) -> dict:
     path = Path(path) if path else ROOT / "config.yaml"
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    cfg["origin"] = pd.Timestamp(cfg["origin"])
+    if str(cfg.get("origin", "auto")).lower() != "auto":
+        cfg["origin"] = pd.Timestamp(cfg["origin"])
     return cfg
 
 

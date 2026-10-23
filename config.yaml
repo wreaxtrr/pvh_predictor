@@ -12,7 +12,7 @@ paths:
 # series_id назначаем как орги (S001.. по убыванию числа наблюдений); имя сверяется при загрузке.
 target: S004
 target_name: ПВХ SG-5 (Китай) DAP Достык, USD/т
-origin: 2026-06-29      # понедельник недели последнего значения цели (пятница 2026-07-03)
+origin: auto            # неделя последнего значения цели в данных (сейчас 2026-06-29, пятница 2026-07-03)
 horizon: 13
 
 data:
@@ -20,14 +20,46 @@ data:
     frequency: [ежемесячно]
     scenario: [контракт]
 
+external:
+  dir: data/external    # снимки внешних рядов, обрезанные по отсечке (коммитятся в репозиторий)
+
 weekly:
   agg: last             # как сворачивать дневные ряды в неделю: last | mean
 
+# Группы рядов — по именам (prod_version), номера S0xx разрешаются при загрузке.
+# Колонки внешних данных начинаются с x_ (см. pipeline.add_external).
+groups:
+  china:            # внутренний Китай: ведёт Достык на неделю (python run.py leadlag)
+    - PVC Pipe Grade CFR Shanghai
+    - PVC Semi Rigid Grade K67 Ex-Nanjing
+    - PVC Suspension Flexible Grade K67 Ex-Nanjing
+  costs:            # сырьё этиленового маршрута
+    - Нафта CIF NWE, $/тн
+    - Ethylene CFR Shanghai
+  arx:              # AR + экзогенные (бенчмарк оргов): Китай и нафта
+    - PVC Pipe Grade CFR Shanghai
+    - Нафта CIF NWE, $/тн
+  china_external:   # спот и фьючерс ПВХ в Китае (100ppi, Sina), в долларах
+    - x_spot_V_usd
+    - x_fut_V0_usd
+  positions:        # топ-20 брокеров по фьючерсу ПВХ: доля чистой длинной позиции
+    - x_pos_V_top20_net_share
+  external_drivers: # для lgbm_ext: цены, связанные с ПВХ по сырью и спросу
+    - x_spot_V_usd
+    - x_fut_SH0_close
+    - x_fut_J0_close
+    - x_fut_MA0_close
+    - x_fx_DEXCHUS
+    - x_fx_USDKZT
+
+# Новостные ниши GDELT (src/pvh/external/sources.py: NEWS_NICHES) для модели news
+news_niches: [pvc, china_property, chlor_alkali, oil, kz_china_rail, china_power, antidumping_pvc]
+
 models:
-  # Драйверы для ML-моделей и сценариев. После EDA уточнить + добавить лидеров из `python run.py leadlag`.
+  # Драйверы для ML-моделей (lgbm_direct, ridge_direct) — по именам групп не разрешаются, только series_id.
   drivers: [S015, S024, S001, S003]   # CFR Shanghai, Ex-Nanjing K67 (ведут Достык на 1 нед.), нафта, Brent
-  # Доп. ряды для «глобальной» ML-модели (другие марки/рынки ПВХ). Пусто = учимся только на цели.
-  pool: []
+  # Доп. ряды для обучения (все недельные ряды ПВХ с длинной историей). auto — выбрать по каталогу.
+  pool: auto
   ml_train_horizons: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
   futures_curve: data/external/dce_pvc_futures.csv   # date,contract,close — см. src/pvh/external/futures.py
 
@@ -41,7 +73,26 @@ backtest:
   first_origin: 2017-01-02
   step_weeks: 2
   min_history_weeks: 52
-  models: [naive, drift, snaive, ses, holt, holt_damped, theta, comb, ridge_direct, lgbm_direct, ensemble]
+  n_jobs: 4
+  models: [naive, drift, holt, ar_x,
+           ses, holt_damped, theta, arima, mean_revert,
+           catch_up_china, cost_spread, post_shock,
+           ind_mom4, ind_mom13, ind_ma_cross, ind_macd, ind_rsi, ind_bollinger, ind_breakout,
+           ta_trend, ta_levels,
+           ridge_direct, lgbm_direct, lgbm_pool,
+           catch_up_spot, big_players, lgbm_ext, futures_drift, news,
+           catch_up_asym, pressure, pressure_fut, pressure_med, pressure_fut_med, analogs]
+
+# Ансамбли по группам горизонтов: веса на каждой дате — только по прошлому (src/pvh/stack.py)
+stack:
+  groups: [[1, 2], [3, 4, 5, 6], [7, 8, 9, 10, 11, 12, 13]]
+  min_origins: 26        # меньше года истории оценок — равные веса
+  # Кандидаты — по представителю семейств: одномерные, драйверы (Китай, сырьё, рынок фьючерсов),
+  # структурные, аналоги, индикатор. Деревья (lgbm_*, ridge_direct) не берём: переобучаются (см. ноутбук).
+  candidates:
+    [naive, theta, arima, ar_x, catch_up_spot, catch_up_asym, cost_spread, futures_drift,
+     pressure, pressure_fut, pressure_med, pressure_fut_med, analogs, post_shock, ind_macd]
+  methods: [equal, topk, inv, regime]
 
 forecast:
   model: ensemble

@@ -6,9 +6,18 @@ lightgbm>=4.0
 python-calamine>=0.2   # быстрое чтение .xlsb оргов
 pyxlsb>=1.0.10         # запасной вариант
 pyyaml>=6.0
+requests>=2.31
 plotly>=5.18
 streamlit>=1.50
 pytest>=8.0
 
-# Опционально — открытые данные китайских бирж (фьючерсы DCE на ПВХ):
+
+# Ноутбук сравнения моделей
+matplotlib>=3.8
+nbformat>=5.9
+nbconvert>=7.0
+ipykernel>=6.0
+joblib>=1.3
+
+# Только для обновления внешних данных (python run.py fetch-external); для обучения не нужны
 # akshare

@@ -35,9 +35,32 @@ def make_origins(panel: pd.DataFrame, target: str, horizon: int, first_origin=No
     return origins[::-1]
 
 
+def _one_origin(panel, target, models, o, horizon) -> list[pd.DataFrame]:
+    ctx = Context(history_until(panel, o), target, o, horizon)
+    actual = actuals_after(panel, target, o, horizon)
+    weeks = horizon_weeks(o, horizon)
+    last = float(ctx.y().iloc[-1])
+    out = []
+    for name, model in models.items():
+        try:
+            f = np.asarray(model.predict(ctx), dtype=float)
+        except Exception as e:
+            warnings.warn(f"{name} упала на {o.date()}: {e}")
+            f = np.full(horizon, np.nan)
+        ctx.cache[name] = f
+        out.append(pd.DataFrame({
+            "model": name, "origin": o, "h": np.arange(1, horizon + 1), "week_start": weeks,
+            "forecast": f, "actual": actual, "last_value": last,
+        }))
+    return out
+
+
 def run_backtest(panel: pd.DataFrame, target: str, model_names: list[str], cfg: dict, origins, horizon: int,
-                 verbose: bool = True) -> pd.DataFrame:
-    """Длинная таблица: model, origin, h, week_start, forecast, actual, last_value."""
+                 verbose: bool = True, n_jobs: int | None = None) -> pd.DataFrame:
+    """Длинная таблица: model, origin, h, week_start, forecast, actual, last_value.
+
+    Даты отсечки независимы друг от друга, поэтому считаются параллельно (n_jobs из config.backtest).
+    """
     models = {}
     for name in model_names:
         try:
@@ -45,26 +68,25 @@ def run_backtest(panel: pd.DataFrame, target: str, model_names: list[str], cfg: 
         except Exception as e:  # например, нет файла с фьючерсами
             warnings.warn(f"Пропускаю модель {name}: {e}")
 
-    records = []
+    n_jobs = n_jobs if n_jobs is not None else cfg.get("backtest", {}).get("n_jobs", 1)
     t0 = time.time()
-    for i, o in enumerate(origins, 1):
-        ctx = Context(history_until(panel, o), target, o, horizon)
-        actual = actuals_after(panel, target, o, horizon)
-        weeks = horizon_weeks(o, horizon)
-        last = float(ctx.y().iloc[-1])
-        for name, model in models.items():
-            try:
-                f = np.asarray(model.predict(ctx), dtype=float)
-            except Exception as e:
-                warnings.warn(f"{name} упала на {o.date()}: {e}")
-                f = np.full(horizon, np.nan)
-            ctx.cache[name] = f
-            records.append(pd.DataFrame({
-                "model": name, "origin": o, "h": np.arange(1, horizon + 1), "week_start": weeks,
-                "forecast": f, "actual": actual, "last_value": last,
-            }))
+    if n_jobs == 1 or len(origins) < 4:
+        records = []
+        for i, o in enumerate(origins, 1):
+            records += _one_origin(panel, target, models, o, horizon)
+            if verbose:
+                print(f"  [{i}/{len(origins)}] origin {o.date()}  ({time.time() - t0:.0f} c)", flush=True)
+    else:
+        from joblib import Parallel, delayed, parallel_config
+
+        # По одному потоку внутри процесса: иначе LightGBM/BLAS в каждом процессе занимают все ядра,
+        # потоки толкаются и бэктест идёт в разы медленнее.
+        with parallel_config(backend="loky", inner_max_num_threads=1):
+            parts = Parallel(n_jobs=n_jobs, verbose=10 if verbose else 0)(
+                delayed(_one_origin)(panel, target, models, o, horizon) for o in origins)
+        records = [r for part in parts for r in part]
         if verbose:
-            print(f"  [{i}/{len(origins)}] origin {o.date()}  ({time.time() - t0:.0f} c)", flush=True)
+            print(f"  {len(origins)} дат отсечки за {time.time() - t0:.0f} c", flush=True)
     return pd.concat(records, ignore_index=True)
 
 

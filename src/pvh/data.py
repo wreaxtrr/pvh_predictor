@@ -135,6 +135,39 @@ def check_target(long: pd.DataFrame, target: str, expected_name: str | None) -> 
                          "Поправьте target в config.yaml.")
 
 
+def resolve_names(long: pd.DataFrame, names) -> list[str]:
+    """Имена рядов (prod_version) → series_id. Месячные версии того же индикатора не берём."""
+    if "prod_version" not in long.columns:
+        return [n for n in names if n in set(long["series_id"])]
+    meta = long.groupby("series_id").agg(name=("prod_version", "first"), n=("price", "size"),
+                                         freq=("frequency", "first") if "frequency" in long.columns else ("price", "size"))
+    if "frequency" in long.columns:
+        meta = meta[meta["freq"] != "ежемесячно"]
+    out = []
+    for nm in names:
+        if nm in meta.index or str(nm).startswith("x_"):   # series_id или внешняя колонка панели
+            out.append(nm)
+            continue
+        m = meta[meta["name"] == nm].sort_values("n", ascending=False)
+        if m.empty:
+            warnings.warn(f"Ряд «{nm}» не найден в данных")
+        else:
+            out.append(m.index[0])
+    return out
+
+
+def pvc_pool(long: pd.DataFrame, target: str, min_obs: int = 250) -> list[str]:
+    """Недельные ряды ПВХ (кроме цели) с длинной историей — дополнительные данные для обучения."""
+    if "nomenclature_ru" not in long.columns:
+        return []
+    meta = long.groupby("series_id").agg(nom=("nomenclature_ru", "first"), n=("price", "size"),
+                                         freq=("frequency", "first") if "frequency" in long.columns else ("price", "size"))
+    is_pvc = meta["nom"].astype(str).str.contains("ПВХ|PVC", case=False, regex=True)
+    weekly = meta["freq"].astype(str).eq("еженедельно") if "frequency" in long.columns else True
+    ids = meta.index[is_pvc & weekly & (meta["n"] >= min_obs)]
+    return sorted(i for i in ids if i != target)
+
+
 def weekly_panel(long: pd.DataFrame, agg: str = "last") -> pd.DataFrame:
     df = long[["series_id", "date", "price"]].sort_values("date").copy()
     df["week"] = week_start(df["date"])

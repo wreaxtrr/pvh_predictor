@@ -1,116 +1,126 @@
 # Прогноз цены ПВХ — хакатон АО «Росхим»
 
-Прогноз недельной цены ПВХ (по умолчанию S019, PVC CFR Shanghai) на 52 недели вперёд от даты отсечки,
-стратегия «прогноз → позиция → P&L», дашборд для защиты.
+Прогноз недельной цены **ПВХ SG-5 (Китай) DAP Достык** на 13 недель вперёд от даты отсечки,
+стратегия «прогноз → позиция → P&L», ноутбук сравнения ~30 моделей, дашборд для защиты.
 
-Принцип: **честный rolling-origin бэктест → устойчивый ансамбль простых моделей → ML-поправка
-на коротких горизонтах**. Ориентиры оргов на их holdout: Holt 4.41, naive 5.67, AR+экзогенные 6.92, drift 8.83 (sMAPE, %).
+Принцип: **честный rolling-origin бэктест всех моделей → ансамбль с весами по горизонтам,
+подобранными только на прошлом → боевой прогноз**. Всё — одной командой, с нуля, без ручных констант.
 
-## Быстрый старт
+## Запуск с нуля (так модель обучает жюри)
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate            # Windows; на Linux/macOS: source .venv/bin/activate
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-python run.py demo-data            # синтетика в формате оргов — пайплайн работает без настоящих данных
-python run.py backtest --synthetic
-python run.py forecast --synthetic
-streamlit run app/dashboard.py
-pytest
+# данные оргов: .xlsb кладётся в data/ как есть (имя любое, берётся самый свежий по имени)
+python run.py run-all              # бэктест → ансамбли → прогноз → outputs/submission/
+pytest                             # в т.ч. тесты на утечку будущего
 ```
 
-Без `--synthetic` все команды работают на настоящих данных из `data/`.
-
-## Когда придут данные — чеклист
-
-1. Разложить архив оргов как есть: `data/pvc_predictors_long.csv`, `data/series_catalog.csv`,
-   `templates/forecast_template.csv`, `templates/strategy_template.csv`, `starter/`.
-   Если есть только `.xlsb` — положить в `data/`, загрузчик прочитает его через `pyxlsb`.
-2. `python run.py catalog` — сверить наши series_id с `data/series_catalog.csv`.
-3. **Что такое origin.** У нас: неделя `origin` известна целиком, прогноз на `origin + 7·h`, h = 1..52.
-   `forecast` предупредит, если даты в шаблоне оргов не совпадают — тогда поправить `config.yaml`.
-4. **Месячные ряды.** Посмотреть, чем они датированы. Если среднее за месяц стоит 1-м числом —
-   это заглядывание в будущее, такие ряды надо сдвигать на конец месяца + лаг публикации.
-5. `python run.py backtest` → лидерборд в `outputs/backtest_summary.csv`.
-6. Если в данных есть недели после отсечки (демо-режим): `python run.py holdout` и сверить
-   naive/holt с цифрами оргов (5.67 / 4.41). Совпало — значит, метрику и недели считаем как они.
-7. `python run.py leadlag` → какие ряды опережают цель → обновить `models.drivers` в `config.yaml`.
-8. Сравнить наш `naive` с `starter/baseline.py` оргов.
+- **Дата отсечки определяется по данным**: неделя последнего значения цели в файле оргов
+  (`origin: auto`). Дадут файл с другой отсечкой — код подстроится сам.
+- **Внешние ряды лежат в репозитории** (`data/external/*.csv`), уже обрезанные по отсечке, и при загрузке
+  режутся по ней ещё раз. Интернет для обучения не нужен.
+- Обновить внешние ряды (если отсечка новая): `python run.py fetch-external` и `python run.py fetch-futures` —
+  скачается строго до новой отсечки.
 
 ## Команды
 
 | Команда | Что делает | Результат |
 |---|---|---|
-| `python run.py demo-data` | синтетический датасет | `data/synthetic/` |
+| `python run.py run-all` | всё с нуля: бэктест, ансамбли, прогноз, файлы сдачи | `outputs/` |
 | `python run.py catalog` | ряды: частота, период, число наблюдений | `outputs/catalog.csv` |
-| `python run.py backtest [--models a,b] [--step 4]` | rolling-origin бэктест, лидерборд, интервалы | `outputs/backtest_*.csv`, `outputs/intervals_*.csv` |
-| `python run.py holdout` | оценка после боевой отсечки (если данные есть) | в консоль |
-| `python run.py forecast [--model ensemble]` | боевой прогноз + файлы для сдачи | `outputs/submission/forecast.csv`, `strategy.csv` |
+| `python run.py backtest [--models a,b] [--step 4]` | rolling-origin бэктест + ансамбли + лидерборд + интервалы | `outputs/backtest_*.csv` |
+| `python run.py forecast [--model ens_inv]` | боевой прогноз + файлы для сдачи | `outputs/submission/forecast.csv`, `strategy.csv` |
 | `python run.py leadlag` | какие ряды опережают цель | `outputs/leadlag.csv` |
-| `python run.py fetch-futures` | фьючерсы DCE на ПВХ (нужен `pip install akshare`) | `data/external/dce_pvc_futures.csv` |
+| `python run.py fetch-external [--only spot,news]` | внешние ряды до отсечки | `data/external/*.csv` |
+| `python run.py fetch-futures` | все контракты ПВХ на DCE (кривая на каждую дату) | `data/external/dce_pvc_futures.csv` |
+| `python scripts/make_model_notebook.py` | ноутбук сравнения моделей | `notebooks/models_comparison.ipynb` |
+| `streamlit run app/dashboard.py` | дашборд | — |
 
-Общие флаги: `--synthetic`, `--target S082`, `--origin 2025-07-28`, `--config path.yaml`.
-С `--synthetic` всё пишется в `outputs/synthetic/`, чтобы прогноз по синтетике не уехал в сдачу.
+Общие флаги: `--synthetic` (синтетика, пишется в `outputs/synthetic/`), `--target`, `--origin`, `--config`.
+
+## Данные
+
+- **Оргов**: `предикторы_ПВХ_2026-10-06 + ретро (обезличенно).xlsb` — 36 293 строки, 170 рядов, цена в колонке `k`,
+  последняя точка цели 2026-07-03. Ряды нумеруются S001.. по убыванию числа наблюдений; в конфиге группы рядов
+  заданы **именами**, номер цели сверяется с именем при загрузке.
+- **Месячные ряды и контрактные котировки исключены**: датированы 1-м числом месяца, неясно, когда значение
+  становится известно — риск утечки.
+- **Внешние** (все обрезаны по отсечке, источники указаны):
+
+| Файл | Что | Источник |
+|---|---|---|
+| `futures_main.csv` | непрерывные фьючерсы: ПВХ, каустическая сода, LLDPE, PP, метанол, кокс, коксующийся уголь, стекло, кальц. сода, арматура | Sina Finance (через akshare) |
+| `spot_100ppi.csv` | спот и базис в Китае по пятницам (ПВХ и связанные товары) | 100ppi.com (через akshare) |
+| `positions_V.csv` | топ-20 брокеров по фьючерсу ПВХ: длинные/короткие позиции | Sina Finance |
+| `dce_pvc_futures.csv` | все контракты ПВХ V15xx..V27xx — фьючерсная кривая на каждую дату | Sina Finance |
+| `macro.csv` | USD/CNY (FRED), USD/RUB и USD/KZT (ЦБ РФ), PPI США по пластмассам (FRED, со сдвигом на дату публикации) | FRED, cbr.ru |
+| `news_gdelt.csv` | объём и тон новостей по 7 нишам | GDELT DOC 2.0 |
 
 ## Модели
 
-| Имя | Что это |
-|---|---|
-| `naive`, `drift`, `snaive` | последнее значение; линия по всей истории; сезонное случайное блуждание |
-| `ses`, `holt`, `holt_log`, `holt_damped`, `theta` | экспоненциальное сглаживание и Theta (statsmodels); `holt` — в уровнях, как бенчмарк оргов |
-| `comb` | среднее naive + holt_damped + theta в логарифмах |
-| `ridge_direct`, `lgbm_direct` | direct-модели на лог-доходностях: своя модель на горизонт, признаки — лаги цели и драйверов, z-score спредов, сезонность; `models.pool` — «глобальная» модель на нескольких рядах ПВХ |
-| `futures_drift` | последняя цена × наклон фьючерсной кривой DCE на дату отсечки |
-| `ensemble` | взвешенный ансамбль из `config.yaml`; вес ML-членов затухает с горизонтом (`fade`) |
+Полный список с описаниями — `src/pvh/report.py: MODEL_INFO`, сравнение — `notebooks/models_comparison.ipynb`.
 
-Добавить модель: класс с `predict(ctx) -> np.ndarray` (или `_forecast` для `SeriesForecaster`)
-в `src/pvh/models/`, строка в `_FACTORIES` в `src/pvh/models/__init__.py`, имя — в `backtest.models`.
+| Семейство | Модели |
+|---|---|
+| бейзлайны (бенчмарки оргов) | `naive`, `drift`, `holt` (в уровнях), `ar_x` |
+| одномерные | `ses`, `holt_damped`, `theta`, `arima`, `mean_revert` |
+| драйверы и шоки | `catch_up_china` (Достык догоняет Китай), `cost_spread` (нафта, этилен), `post_shock` (откат после шока) |
+| индикаторы трейдинга | `ind_mom4`, `ind_mom13`, `ind_ma_cross`, `ind_macd`, `ind_rsi`, `ind_bollinger`, `ind_breakout` |
+| тех. анализ | `ta_trend` (направление и сила тренда), `ta_levels` (поддержка/сопротивление) |
+| ML | `ridge_direct`, `lgbm_direct`, `lgbm_pool` (обучение на 35 рядах ПВХ) |
+| внешние данные | `catch_up_spot`, `futures_drift`, `big_players`, `lgbm_ext`, `news` |
+| ансамбли | `ens_equal`, `ens_topk`, `ens_inv` — веса по группам горизонтов 1–2 / 3–6 / 7–13 |
+
+Индикаторы, тех. анализ, драйверы и шоки устроены одинаково (`src/pvh/models/direct.py`): признак на дату t →
+лог-изменение цены через h недель, Ridge на каждый горизонт, обучение только на строках с t + h ≤ отсечки.
+Параметры индикаторов — стандартные (RSI 14, MACD 12/26/9, Боллинджер 20/2σ…), не подбирались по бэктесту.
 
 ## Защита от утечек (за них дисквалификация)
 
-- Модель получает `Context.history = panel.loc[:origin]` — будущего в объекте просто нет.
-- Тест `test_panel_slice_equals_point_in_time_cut`: срез недельной панели == панель, собранная только из данных по дату отсечки.
-- Тест `test_future_does_not_change_forecast`: портим все данные после отсечки — прогноз каждой модели обязан не измениться. **Новую модель добавляйте в `FAST_MODELS` этого теста.**
-- Бэктест идёт только по истории до боевой отсечки; holdout — отдельная команда.
-- Внешние данные: на каждой дате — срез по дату публикации (см. `external/futures.py`).
-- ИИ не используем как источник знаний о рынке после 2025-07-28: у LLM знания тянутся в 2026 год.
+- Модель получает `Context.history = panel.loc[:origin]` — будущего в объекте нет.
+- `test_future_does_not_change_*`: портим все данные после отсечки — прогноз **каждой** модели не меняется.
+- `test_stack_weights_use_only_finished_paths`: веса ансамбля на дате o считаются только по прогнозам,
+  чей 13-недельный путь закончился до o.
+- `test_external_cut_by_data_cutoff`: внешние ряды позже отсечки в панель не попадают.
+- Внешние данные режутся по отсечке при скачивании и ещё раз при загрузке; месячная статистика
+  сдвинута на дату публикации.
+- ИИ не используется как источник знаний о рынке после отсечки.
 
 ## Что сдаём
 
 | Пункт ТЗ | Где |
 |---|---|
-| 1. Прогноз `week_start,horizon,forecast` | `outputs/submission/forecast.csv` (`python run.py forecast`) |
-| 2. Код, воспроизводимый с нуля | этот репозиторий; `outputs/run_meta.json` — коммит, конфиг, md5 данных |
+| 1. Прогноз `week_start,horizon,forecast` | `outputs/submission/forecast.csv` |
+| 2. Код, обучающий модель с нуля | `python run.py run-all`; `outputs/run_meta.json` — коммит, конфиг, md5 данных |
 | 3. README | этот файл |
 | 4. Отчёт 1–2 стр. | `docs/report.md` (TODO) |
-| 5. Презентация 5 мин | TODO |
+| 5. Презентация | TODO |
 | 6. Стратегия `week_start,position` | `outputs/submission/strategy.csv` |
-| 7. Демо (трек C) | `streamlit run app/dashboard.py` |
+| 7. Демо | `streamlit run app/dashboard.py` |
 
 ## Структура
 
 ```
-config.yaml            параметры прогона
+config.yaml            параметры прогона (цель, группы рядов, модели, ансамбли)
 run.py                 CLI
 src/pvh/
-  data.py              загрузка, Excel-даты, series_id, недельная панель, отсечка
-  features.py          признаки (только прошлое)
-  models/              naive/ETS/Theta, direct ML, ансамбль, реестр
-  backtest.py          rolling origin, метрики по датам, лидерборд
-  metrics.py           sMAPE, горизонты 1/4/13, P&L
-  strategy.py          прогноз → позиции
-  intervals.py         интервалы по ошибкам бэктеста
-  leadlag.py           поиск опережающих рядов
-  scenarios.py         «что если» по эластичности к драйверу
-  external/futures.py  фьючерсы DCE на ПВХ
-  synthetic.py         синтетика в формате оргов
+  data.py              загрузка .xlsb, series_id, группы по именам, недельная панель
+  pipeline.py          данные + внешние ряды, прогноз, ансамбли, файлы сдачи
+  models/              stats (naive/ETS/Theta/ARIMA), direct (индикаторы/ТА/драйверы/шоки), ml, ensemble
+  stack.py             веса ансамблей по горизонтам — только по прошлому
+  backtest.py          rolling origin (параллельно), метрики, лидерборд
+  external/            загрузчики внешних рядов и фьючерсная кривая
+  report.py            графики и таблицы для ноутбука и презентации
+scripts/make_model_notebook.py
+notebooks/models_comparison.ipynb
 app/dashboard.py       Streamlit-дашборд
 tests/                 метрики, утечки, сквозной прогон
-docs/IDEAS.md          идеи и приоритеты
 ```
 
 ## Использование ИИ
 
-ИИ-ассистенты разрешены регламентом. Каркас репозитория написан с помощью Claude; каждая часть
-проверена тестами и разобрана командой. ИИ используется для кода, а не как источник прогноза.
+ИИ-ассистенты разрешены регламентом. Код написан с помощью Claude; каждая часть проверена тестами
+и разобрана командой. ИИ используется для кода, а не как источник знаний о рынке или прогноза.

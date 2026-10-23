@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 
 from .config import ROOT, resolve
-from .data import check_target, history_until, horizon_weeks, read_long, select_series, weekly_panel
+from .data import (check_target, history_until, horizon_weeks, pvc_pool, read_long, resolve_names, select_series,
+                   weekly_panel)
 from .intervals import apply_intervals, random_walk_quantiles
 from .models import Context, build_model
 from .strategy import positions_from_forecast
@@ -35,7 +36,46 @@ def load_data(cfg: dict, synthetic: bool = False) -> tuple[pd.DataFrame, pd.Data
         long = read_long(data_file(cfg, False), str(resolve(cfg["paths"]["xlsb_glob"])))
         check_target(long, cfg["target"], cfg.get("target_name"))
     panel_long = select_series(long, cfg.get("data", {}).get("exclude"))
-    return long, weekly_panel(panel_long, cfg["weekly"]["agg"])
+    panel = weekly_panel(panel_long, cfg["weekly"]["agg"])
+    if str(cfg.get("origin", "auto")).lower() == "auto":
+        # Отсечка = неделя последнего известного значения цели. Жюри может дать файл с другой
+        # датой отсечки — код подстроится сам, ничего не правя руками.
+        cfg["origin"] = panel[cfg["target"]].last_valid_index()
+    if cfg.get("models", {}).get("pool") == "auto":
+        cfg["models"]["pool"] = pvc_pool(long, cfg["target"])
+    # Группы рядов в конфиге заданы именами — номера S0xx зависят от версии файла
+    cfg["group_ids"] = {g: resolve_names(long, names) for g, names in cfg.get("groups", {}).items()}
+    if not synthetic:
+        panel = add_external(panel, cfg)
+    return long, panel
+
+
+def add_external(panel: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """Внешние ряды (data/external/*.csv) как колонки панели с префиксом x_.
+
+    Повторная обрезка по отсечке — страховка: даже если в файлах окажутся поздние даты
+    (или жюри даст данные с более ранней отсечкой), в панель они не попадут.
+    """
+    from .external.sources import external_weekly, load_external
+
+    ext_dir = resolve(cfg.get("external", {}).get("dir", "data/external"))
+    files = sorted(p for p in ext_dir.glob("*.csv") if p.name not in {"dominant_contracts.csv"})
+    files = [p for p in files if p.name != Path(cfg["models"].get("futures_curve", "")).name]
+    ext = load_external(files, cutoff=data_cutoff(cfg))
+    if ext.empty:
+        return panel
+    wide = external_weekly(ext, panel.index).add_prefix("x_")
+    # Китайский спот ПВХ в долларах — сопоставимо с Достыком (DAP, USD)
+    if {"x_spot_V_spot", "x_fx_DEXCHUS"} <= set(wide.columns):
+        wide["x_spot_V_usd"] = wide["x_spot_V_spot"] / wide["x_fx_DEXCHUS"].ffill(limit=2)
+    if {"x_fut_V0_close", "x_fx_DEXCHUS"} <= set(wide.columns):
+        wide["x_fut_V0_usd"] = wide["x_fut_V0_close"] / wide["x_fx_DEXCHUS"].ffill(limit=2)
+    return panel.join(wide)
+
+
+def data_cutoff(cfg: dict) -> pd.Timestamp:
+    """Последний день, информация о котором допустима: конец недели отсечки."""
+    return pd.Timestamp(cfg["origin"]) + pd.Timedelta(days=6)
 
 
 def output_dir(cfg: dict, synthetic: bool) -> Path:
@@ -46,12 +86,51 @@ def output_dir(cfg: dict, synthetic: bool) -> Path:
     return d
 
 
+def add_stacks(records: pd.DataFrame, cfg: dict, panel: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Добавить в записи бэктеста ансамбли ens_<method> (веса на каждой дате — только по прошлому)."""
+    from .stack import origin_regimes, stack_backtest
+
+    st = cfg.get("stack")
+    if not st:
+        return records
+    members = [m for m in st["candidates"] if m in set(records["model"])]
+    regimes = origin_regimes(panel, cfg["target"], sorted(records["origin"].unique())) if panel is not None else None
+    parts = [records]
+    for method in st["methods"]:
+        parts.append(stack_backtest(records, f"ens_{method}", members, cfg["horizon"], method=method, regimes=regimes,
+                                    groups=[tuple(g) for g in st["groups"]], min_origins=st["min_origins"]))
+    return pd.concat(parts, ignore_index=True)
+
+
+def stack_forecast(ctx: Context, cfg: dict, method: str, records: pd.DataFrame) -> np.ndarray:
+    """Боевой прогноз ансамбля: члены считаются на дате отсечки, веса — по бэктесту до неё."""
+    from .stack import _errors, combine, origin_regimes, weights_as_of
+
+    st = cfg["stack"]
+    members = [m for m in st["candidates"] if m in set(records["model"])]
+    for m in members:
+        if m not in ctx.cache:
+            ctx.cache[m] = np.asarray(build_model(m, cfg).predict(ctx), dtype=float)
+    groups = [tuple(g) for g in st["groups"]]
+    origins = sorted(set(records["origin"].unique()) | {ctx.origin})
+    regimes = origin_regimes(ctx.history, ctx.target, origins)
+    w = weights_as_of(_errors(records), members, ctx.origin, ctx.horizon, method=method, groups=groups,
+                      min_origins=st["min_origins"], regimes=regimes, current=regimes.get(ctx.origin))
+    ctx.cache["_weights"] = w
+    return combine({m: ctx.cache[m] for m in members}, w, groups)
+
+
 def make_forecast(panel: pd.DataFrame, cfg: dict, model_name: str, origin, target: str,
-                  qtable: pd.DataFrame | None = None) -> tuple[pd.DataFrame, float]:
+                  qtable: pd.DataFrame | None = None, records: pd.DataFrame | None = None) -> tuple[pd.DataFrame, float]:
     H = cfg["horizon"]
     origin = pd.Timestamp(origin)
     ctx = Context(history_until(panel, origin), target, origin, H)
-    f = np.asarray(build_model(model_name, cfg).predict(ctx), dtype=float)
+    if model_name.startswith("ens_") and model_name[4:] in cfg.get("stack", {}).get("methods", []):
+        if records is None:
+            raise ValueError(f"{model_name}: нужны записи бэктеста (сначала python run.py backtest)")
+        f = stack_forecast(ctx, cfg, model_name[4:], records)
+    else:
+        f = np.asarray(build_model(model_name, cfg).predict(ctx), dtype=float)
     y = ctx.y()
     last = float(y.iloc[-1])
 
@@ -63,7 +142,7 @@ def make_forecast(panel: pd.DataFrame, cfg: dict, model_name: str, origin, targe
     st = cfg["strategy"]
     df["position"] = positions_from_forecast(f, last, st["deadband"], st["mode"])
     for name, mf in ctx.cache.items():  # прогнозы членов ансамбля — для графиков и отчёта
-        if name != model_name:
+        if name != model_name and not name.startswith("_"):
             df[f"m_{name}"] = mf
     return df, last
 

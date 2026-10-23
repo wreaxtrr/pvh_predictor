@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 import numpy as np
 import pandas as pd
@@ -13,7 +14,7 @@ from .data import actuals_after, build_catalog, history_until, snap_origin
 from .intervals import residual_quantiles
 from .leadlag import lead_lag_table
 from .models import AVAILABLE
-from .pipeline import data_file, load_data, make_forecast, output_dir, write_run_meta, write_submission
+from .pipeline import add_stacks, data_cutoff, data_file, load_data, make_forecast, output_dir, write_run_meta, write_submission
 
 pd.set_option("display.width", 200)
 pd.set_option("display.max_columns", 30)
@@ -57,7 +58,7 @@ def cmd_backtest(cfg, args):
     print(f"Бэктест {target}: {len(origins)} дат отсечки {origins[0].date()} - {origins[-1].date()}, "
           f"шаг {args.step or bt['step_weeks']} нед.\nМодели: {', '.join(models)}")
 
-    rec = run_backtest(hist, target, models, cfg, origins, H)
+    rec = add_stacks(run_backtest(hist, target, models, cfg, origins, H), cfg, hist)
     st = cfg["strategy"]
     po = per_origin_metrics(rec, st["deadband"], st["mode"])
     lb = leaderboard(po)
@@ -94,7 +95,9 @@ def cmd_forecast(cfg, args):
     out = output_dir(cfg, args.synthetic)
     qpath = out / f"intervals_{model}.csv"
     qtable = pd.read_csv(qpath, index_col="h") if qpath.exists() else None
-    df, last = make_forecast(panel, cfg, model, cfg["origin"], cfg["target"], qtable)
+    rpath = out / "backtest_records.csv"
+    records = pd.read_csv(rpath, parse_dates=["origin", "week_start"]) if rpath.exists() else None
+    df, last = make_forecast(panel, cfg, model, cfg["origin"], cfg["target"], qtable, records)
     df.to_csv(out / "forecast_detailed.csv", index=False)
     fc_path, st_path = write_submission(df, cfg, out)
     write_run_meta(cfg, out, args.synthetic, model=model, interval_source=str(qpath) if qtable is not None else "random_walk")
@@ -108,6 +111,12 @@ def cmd_forecast(cfg, args):
     if args.synthetic:
         print("ВНИМАНИЕ: это прогноз по синтетике, не сдавать.")
     print(f"-> {fc_path}\n-> {st_path}")
+
+
+def cmd_run_all(cfg, args):
+    """Полный цикл с нуля: бэктест всех моделей → ансамбли → боевой прогноз → файлы для сдачи."""
+    cmd_backtest(cfg, args)
+    cmd_forecast(cfg, args)
 
 
 def cmd_leadlag(cfg, args):
@@ -129,10 +138,33 @@ def cmd_leadlag(cfg, args):
 def cmd_fetch_futures(cfg, args):
     from .external.futures import fetch_pvc_futures_sina
 
+    long, panel = load_data(cfg, args.synthetic)
     path = resolve(cfg["models"]["futures_curve"])
-    df = fetch_pvc_futures_sina(args.first_year, args.last_year, path)
+    df = fetch_pvc_futures_sina(args.first_year, args.last_year, path, cutoff=data_cutoff(cfg))
     print(f"{len(df)} строк, контрактов: {df['contract'].nunique()}, {df['date'].min().date()} - {df['date'].max().date()}")
     print(f"-> {path}")
+
+
+def cmd_fetch_external(cfg, args):
+    """Скачать внешние ряды строго до даты отсечки, которую задают данные оргов."""
+    from .external import sources as src
+
+    long, panel = load_data(cfg, args.synthetic)
+    cutoff = data_cutoff(cfg)
+    d = resolve(cfg["external"]["dir"])
+    print(f"Отсечка внешних данных: {cutoff.date()} (по данным оргов) -> {d}")
+    steps = {
+        "futures": lambda: src.fetch_futures_main(cutoff, d / "futures_main.csv"),
+        "macro": lambda: src.fetch_macro(cutoff, d / "macro.csv"),
+        "spot": lambda: src.fetch_spot_100ppi(cutoff, d / "spot_100ppi.csv"),
+        "positions": lambda: src.fetch_positions_sina(cutoff, d / "positions_V.csv", d / "dominant_contracts.csv"),
+        "news": lambda: src.fetch_news_gdelt(cutoff, d / "news_gdelt.csv"),
+    }
+    for name in (args.only.split(",") if args.only else steps):
+        t0 = time.time()
+        df = steps[name]()
+        print(f"  {name}: {len(df)} строк, {df['series'].nunique()} рядов, до {df['date'].max().date()} "
+              f"({time.time() - t0:.0f} c)", flush=True)
 
 
 def main(argv=None):
@@ -162,17 +194,28 @@ def main(argv=None):
     ll.add_argument("--max-lag", type=int, default=12)
     ff = sub.add_parser("fetch-futures", parents=[common], help="скачать фьючерсы DCE на ПВХ (нужен akshare)")
     ff.add_argument("--first-year", type=int, default=2019)
-    ff.add_argument("--last-year", type=int, default=2026)
+    ff.add_argument("--last-year", type=int, default=2027)
+    ra = sub.add_parser("run-all", parents=[common], help="всё с нуля: бэктест → ансамбли → прогноз → сдача")
+    ra.add_argument("--models")
+    ra.add_argument("--step", type=int)
+    ra.add_argument("--first-origin")
+    ra.add_argument("--model")
+    fe = sub.add_parser("fetch-external", parents=[common], help="скачать внешние ряды (Sina, 100ppi, FRED, ЦБ) до отсечки")
+    fe.add_argument("--only", help="futures,macro,spot,positions,news")
 
     args = p.parse_args(argv)
     cfg = load_config(args.config)
     if args.target:
         cfg["target"] = args.target
-    cfg["origin"] = snap_origin(args.origin or cfg["origin"])
+    if args.origin:
+        cfg["origin"] = args.origin
+    if str(cfg["origin"]).lower() != "auto":
+        cfg["origin"] = snap_origin(cfg["origin"])
 
     handlers = {
         "demo-data": cmd_demo_data, "catalog": cmd_catalog, "backtest": cmd_backtest, "holdout": cmd_holdout,
         "forecast": cmd_forecast, "leadlag": cmd_leadlag, "fetch-futures": cmd_fetch_futures,
+        "fetch-external": cmd_fetch_external, "run-all": cmd_run_all,
     }
     try:
         handlers[args.cmd](cfg, args)

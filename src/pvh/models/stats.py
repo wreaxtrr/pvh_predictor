@@ -86,3 +86,28 @@ class Theta(SeriesForecaster):
 
         m = ThetaModel(z.to_numpy(), period=52, deseasonalize=False)
         return np.asarray(_fit_quiet(m).forecast(steps))
+
+
+class ARIMA(SeriesForecaster):
+    """ARIMA(p,1,q) на лог-цене с выбором порядка по AIC из маленькой сетки (без перебора «до победного»)."""
+
+    name = "arima"
+    ORDERS = ((0, 1, 0), (1, 1, 0), (0, 1, 1), (1, 1, 1), (2, 1, 0))
+
+    def _forecast(self, z: pd.Series, steps: int) -> np.ndarray:
+        from statsmodels.tsa.arima.model import ARIMA as _ARIMA
+
+        v = z.to_numpy()[-260:]          # 5 лет: старые режимы рынка только мешают
+        best, best_aic = None, np.inf
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for order in self.ORDERS:
+                try:
+                    res = _ARIMA(v, order=order, trend="n").fit()
+                except Exception:
+                    continue
+                if res.aic < best_aic:
+                    best, best_aic = res, res.aic
+        if best is None:
+            return np.repeat(v[-1], steps)
+        return np.asarray(best.forecast(steps))

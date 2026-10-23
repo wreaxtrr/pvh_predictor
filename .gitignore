@@ -24,3 +24,7 @@ data/*.xlsx
 data/raw/
 # документы и выгрузки оргов
 data/orgs/
+
+# Ноутбуки с выводом тяжёлые (десятки МБ) — собираются скриптом scripts/make_model_notebook.py
+notebooks/*.ipynb
+notebooks/*.html
