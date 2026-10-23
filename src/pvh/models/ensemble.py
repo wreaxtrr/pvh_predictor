@@ -76,3 +76,22 @@ class HorizonBlend(Forecaster):
         w = np.clip((h - 1) / self.ramp_weeks, 0.0, 1.0)          # вес основных моделей: 0 → 1
         core = np.exp(np.mean([np.log(self._f(m, ctx)) for m in self.members], axis=0))
         return np.exp((1 - w) * np.log(self._f(self.anchor, ctx)) + w * np.log(core))
+
+
+class HorizonBlendDyn(HorizonBlend):
+    """Как HorizonBlend, но вес основных моделей на неделе h — вероятность, что цена к этой неделе хоть раз
+    шагнёт (по модели шагов prob_model): 1 − Π(1 − p_k). Сильное давление — модели включаются раньше."""
+
+    def __init__(self, anchor, members, builder, prob_model: str = "pressure_plus", name: str = "horizon_dyn"):
+        super().__init__(anchor, members, builder, name=name)
+        self.prob_model = prob_model
+
+    def predict(self, ctx: Context) -> np.ndarray:
+        core = np.exp(np.mean([np.log(self._f(m, ctx)) for m in self.members], axis=0))
+        anchor = self._f(self.anchor, ctx)
+        m = self._models.get(self.prob_model)
+        p = getattr(m, "last_pchange", None) if m is not None else None
+        if p is None or len(p) != ctx.horizon:
+            return super().predict(ctx)
+        w = 1 - np.cumprod(1 - np.clip(p, 0, 1))
+        return np.exp((1 - w) * np.log(anchor) + w * np.log(core))

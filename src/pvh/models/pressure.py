@@ -139,7 +139,7 @@ class Pressure(Forecaster):
             return self._simulate(clf, classes, mu, sd, (up_m, up_med), (dn_m, dn_med), size, d, c, g_norm, drift, H)[ctx.gap():]
         c_path = list(c[-5:])
         d_path = list(d[-5:])
-        out = []
+        out, pchange = [], []
         for h in range(1, H + 1):
             i = len(d_path) - 1
             gdev = (d_path[i] - c_path[i]) - g_norm
@@ -149,10 +149,12 @@ class Pressure(Forecaster):
             pu = p[classes.index(1)] if 1 in classes else 0.0
             pd_ = p[classes.index(-1)] if -1 in classes else 0.0
             step = pu * size(up_m, up_med, x) - pd_ * size(dn_m, dn_med, x)
+            pchange.append(pu + pd_)
             d_path.append(d_path[i] + step)
             c_path.append(c0 + drift[h - 1])
             out.append(d_path[-1])
         path = np.exp(np.array(out))
+        self.last_pchange = np.array(pchange)[ctx.gap():]   # вероятность шага на каждой неделе — для HorizonBlendDyn
         return path[ctx.gap():]
 
     def _simulate(self, clf, classes, mu, sd, up, dn, size, d, c, g_norm, drift, H) -> np.ndarray:

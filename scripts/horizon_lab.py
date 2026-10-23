@@ -23,11 +23,17 @@ from pvh.stack import _errors, combine, weights_as_of  # noqa: E402
 
 cfg = load_config()
 out = resolve(cfg["paths"]["outputs"])
-files = ["backtest_records.csv", "bt_lab4.csv"]
+import argparse  # noqa: E402
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--base", default="ens_inv", help="с чем сравнивать (текущая сдача)")
+ap.add_argument("--batch", default="1")
+args = ap.parse_args()
+files = ["backtest_records.csv", "bt_lab4.csv", "bt_lab5.csv", "bt_lab6.csv"]
 rec = pd.concat([pd.read_csv(out / f, parse_dates=["origin", "week_start"]) for f in files], ignore_index=True)
 rec = rec.drop_duplicates(["model", "origin", "h"], keep="last")
 W = ["naive", "big_gaps", "pressure_plus", "band_tar", "pressure"]
-F = rec[rec["model"].isin(W + ["ens_inv"])].pivot_table(index=["origin", "h"], columns="model", values="forecast")
+F = rec[rec["model"].isin(W + ["ens_inv", "horizon_blend", "horizon_dyn", "ind_rsi"])].pivot_table(index=["origin", "h"], columns="model", values="forecast")
 A = rec[rec["model"] == "naive"].set_index(["origin", "h"])["actual"].reindex(F.index)
 h_idx = F.index.get_level_values("h").to_numpy()
 origins = sorted(F.index.get_level_values("origin").unique())
@@ -95,6 +101,42 @@ singles = [(h,) for h in range(1, 14)]
 three = [(1, 2), (3, 4, 5, 6), (7, 8, 9, 10, 11, 12, 13)]
 mech = ["big_gaps", "pressure_plus", "band_tar"]
 ramp = np.clip((h_idx - 1) / 3.0, 0, 1)          # вес моделей: 0 на 1-й неделе → 1 к 4-й
+from pvh.data import history_until  # noqa: E402
+from pvh.pipeline import load_data  # noqa: E402
+from pvh.stack import origin_regimes  # noqa: E402
+
+_long, _panel = load_data(cfg)
+_reg = origin_regimes(history_until(_panel, cfg["origin"]), cfg["target"], origins)
+turb = np.asarray(F.index.get_level_values("origin").map(_reg) == "turbulent")
+pair = gmean(["big_gaps", "pressure_plus"])
+
+
+def ramp_of(weeks):
+    return np.clip((h_idx - 1) / weeks, 0, 1)
+
+
+def blend(w, core):
+    return np.exp((1 - w) * np.log(F["naive"]) + w * np.log(core))
+
+
+def pair_adaptive():
+    """Доли big_gaps и pressure_plus по прошлым ошибкам в группах недель (inv), переход как в сдаче."""
+    groups = [(1, 2), (3, 4, 5, 6), (7, 8, 9, 10, 11, 12, 13)]
+    core = past_weights("inv", groups, members=["big_gaps", "pressure_plus"])
+    return blend(ramp_of(3), core)
+
+
+same_dir = (np.sign(np.log(F["big_gaps"] / F["naive"])) == np.sign(np.log(F["pressure_plus"] / F["naive"]))).to_numpy()
+BATCH2 = {
+    "горизонтная смесь (сдача)": F["horizon_blend"],
+    "динамический переход по вероятностям шагов": F["horizon_dyn"],
+    "режим: турбулентность → модели со 2-й недели, штиль → к 4-й": blend(np.where(turb, ramp_of(1), ramp_of(3)), pair),
+    "режим: турбулентность → со 2-й, штиль → к 6-й": blend(np.where(turb, ramp_of(1), ramp_of(5)), pair),
+    "доли пары по прошлым ошибкам": pair_adaptive(),
+    "пара расходится по направлению → вдвое ближе к naive": blend(ramp_of(3) * np.where(same_dir, 1.0, 0.5), pair),
+    "плацебо: пара с RSI вместо pressure_plus": blend(ramp_of(3), gmean(["big_gaps", "ind_rsi"])),
+    "плацебо: переход по случайному режиму": blend(np.where(np.random.default_rng(1).random(len(F)) > 0.7, ramp_of(1), ramp_of(3)), pair),
+}
 COMBOS = {
     "три механизма поровну": gmean(mech),
     "медиана трёх механизмов + pressure": np.exp(np.log(F[mech + ["pressure"]]).median(axis=1)),
@@ -118,12 +160,46 @@ COMBOS = {
 }
 
 
+def calibrated(model, shrink=0.5, groups=((1, 2), (3, 4, 5, 6), (7, 8, 9, 10, 11, 12, 13))):
+    """Калибровка размаха: β = Σ(факт·прогноз)/Σ(прогноз²) изменений к последней цене по прошлым закрытым окнам,
+    отдельно по группам недель, стянута к 1 наполовину. Прогноз → последняя · exp(β · прогнозное изменение)."""
+    last = rec[rec["model"] == "naive"].set_index(["origin", "h"])["last_value"].reindex(F.index)
+    fch = np.log(F[model] / last)
+    ach = np.log(A / last)
+    res_ = pd.Series(np.nan, index=F.index)
+    o_idx = F.index.get_level_values("origin")
+    for o in origins:
+        past = (o_idx + pd.Timedelta(weeks=13) <= o)
+        cur = o_idx == o
+        for g in groups:
+            gm = np.isin(h_idx, g)
+            pf, pa = fch[past & gm].to_numpy(), ach[past & gm].to_numpy()
+            ok = np.isfinite(pf) & np.isfinite(pa)
+            beta = 1.0
+            if ok.sum() > 200 and (pf[ok] ** 2).sum() > 0:
+                beta = (1 - shrink) * float((pa[ok] * pf[ok]).sum() / (pf[ok] ** 2).sum()) + shrink * 1.0
+            res_[cur & gm] = (last * np.exp(beta * fch))[cur & gm]
+    return res_
+
+
+BATCH3 = {
+    "горизонтная смесь (сдача)": F["horizon_blend"],
+    "калибровка размаха прогноза по прошлому": calibrated("horizon_blend"),
+    "сдача пополам с ансамблем ens_inv": np.exp(0.5 * np.log(F["horizon_blend"]) + 0.5 * np.log(F["ens_inv"])),
+    "плацебо: размах ×0.5 без обоснования": np.exp(np.log(F["naive"]) + 0.5 * np.log(F["horizon_blend"] / F["naive"])),
+}
+if args.batch == "2":
+    COMBOS = BATCH2
+if args.batch == "3":
+    COMBOS = BATCH3
+
+
 def smape_by_origin(fc):
     e = 200 * (fc - A).abs() / (fc.abs() + A.abs())
     return e.groupby(level="origin").mean()
 
 
-s_naive, s_sub = smape_by_origin(F["naive"]), smape_by_origin(F["ens_inv"])
+s_naive, s_sub = smape_by_origin(F["naive"]), smape_by_origin(F[args.base])
 rows = []
 for name, fc in COMBOS.items():
     s = smape_by_origin(pd.Series(np.asarray(fc, dtype=float), index=F.index))

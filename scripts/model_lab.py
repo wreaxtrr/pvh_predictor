@@ -67,6 +67,10 @@ MODELS = {
     "blend_big_gaps_pressure_plus": Ensemble(["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg),
                                              name="blend"),
     "placebo_band_tar_gold": BandTAR(["x_fut_AU0_close"]),
+    "big_gaps_hl104": D.DirectLinear(D.f_big_gaps(ext), "x", halflife=104),
+    "big_gaps_k1": D.DirectLinear(D.f_big_gaps(ext, k=1.0), "x"),
+    "big_gaps_k2": D.DirectLinear(D.f_big_gaps(ext, k=2.0), "x"),
+    "placebo_big_gaps_k15_gold": D.DirectLinear(D.f_big_gaps(["x_fut_AU0_close"]), "x"),
 }
 if args.only:
     MODELS = {k: v for k, v in MODELS.items() if k in args.only.split(",")}
