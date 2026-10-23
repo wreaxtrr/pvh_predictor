@@ -25,6 +25,7 @@ from pvh.models import build_model  # noqa: E402
 from pvh.models import direct as D  # noqa: E402
 from pvh.models.direct import DirectLinear  # noqa: E402
 from pvh.models.pressure import Pressure  # noqa: E402
+from pvh.models.analogs import Analogs  # noqa: E402
 from pvh.pipeline import load_data  # noqa: E402
 
 cfg = load_config()
@@ -79,6 +80,19 @@ def f_big_updown(cols, k=2.0, window=52, ks=(1, 4)):
     return f
 
 
+def f_stale_x_china(leaders):
+    """Крупное движение Китая × сколько недель цена Достыка стоит (накопилось — сдвинется сильнее)."""
+    big = f_big_moves(leaders, ks=(4,))
+
+    def f(panel, sid):
+        lp = D.log_price(panel, sid)
+        moved = (lp.diff().abs() > 1e-9).astype(float).where(lp.notna())
+        stale = moved.groupby(moved.cumsum()).cumcount().astype(float)
+        B = big(panel, sid)
+        return pd.DataFrame({f"{c}_x_stale": B[c] * np.log1p(stale) for c in B.columns}, index=panel.index)
+    return f
+
+
 def f_turbulent_catch_up(leaders, window=13, q=0.7):
     """Догоняние Китая отдельно в турбулентный режим (сила передачи в шоке другая)."""
     base = D.f_catch_up_asym(leaders)
@@ -121,6 +135,28 @@ variants = {   # имя: (базовая модель, объект)
     "catch_up_plus_china_big_k3": ("catch_up_asym", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext, k=3.0)), "x")),
     "catch_up_plus_china_big_lag2": ("catch_up_asym", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext, ks=(1, 2, 4))), "x")),
     "catch_up_plus_china_big_hl104": ("catch_up_asym", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext)), "x", halflife=104)),
+    "catch_up_big_plus_fx_big": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                            f_big_moves(["x_fx_USDKZT", "x_fx_USDRUB"])), "x")),
+    "catch_up_big_plus_oil_big": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                             f_big_moves(["S052"], ks=(4,))), "x")),
+    "catch_up_big_plus_own_big": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                             f_big_moves([T])), "x")),
+    "catch_up_big_plus_news_pvc": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                              f_big_moves(["x_news_pvc_vol"])), "x")),
+    "placebo_catch_up_big_plus_btc_big": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                                     f_big_moves(["x_fx_BTC"])), "x")),
+    "cost_shock_plus_brent": ("cost_shock", DirectLinear(f_cost_shock(g["costs"] + ["S052"]), "x")),
+    "catch_up_big_oil_hl104": ("catch_up_big_plus_oil_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                                   f_big_moves(["S052"], ks=(4,))), "x", halflife=104)),
+    "analogs_own_only": ("analogs", Analogs(pool=[])),
+    "placebo_cost_shock_plus_gold": ("cost_shock", DirectLinear(f_cost_shock(g["costs"] + ["x_fut_AU0_close"]), "x")),
+    "catch_up_big_k15": ("catch_up_asym", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext, k=1.5)), "x")),
+    "catch_up_big_plus_basis_big": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                               f_big_moves(["x_spot_V_basis_rate"])), "x")),
+    "catch_up_big_plus_stale": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                           f_stale_x_china(ext)), "x")),
+    "catch_up_big_plus_methanol_big": ("catch_up_china_big", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(ext),
+                                                                                  f_big_moves(["x_fut_MA0_close"])), "x")),
     "placebo_catch_up_plus_gold_big": ("catch_up_asym", DirectLinear(D.combine(D.f_catch_up_asym(ext), f_big_moves(["x_fut_AU0_close"])), "x")),
     "placebo_pressure_gold": ("pressure", Pressure(["x_fut_AU0_close"])),
     "placebo_pressure_btc": ("pressure", Pressure(["x_fx_BTC"])),

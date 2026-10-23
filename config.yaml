@@ -36,6 +36,8 @@ groups:
   costs:            # сырьё этиленового маршрута
     - Нафта CIF NWE, $/тн
     - Ethylene CFR Shanghai
+  oil:              # нефть (крупные скачки — в catch_up_china_oil_big)
+    - Ice Brent month 1 weekly avg
   arx:              # AR + экзогенные (бенчмарк оргов): Китай и нафта
     - PVC Pipe Grade CFR Shanghai
     - Нафта CIF NWE, $/тн
@@ -86,7 +88,7 @@ backtest:
            ridge_direct, lgbm_direct, lgbm_pool,
            catch_up_spot, big_players, lgbm_ext, futures_drift, news,
            catch_up_asym, pressure, pressure_fut, pressure_med, pressure_fut_med, analogs,
-           cost_shock, catch_up_china_big]
+           cost_shock, catch_up_china_big, catch_up_china_oil_big]
 
 # Ансамбли по группам горизонтов: веса на каждой дате — только по прошлому (src/pvh/stack.py)
 stack:
@@ -94,16 +96,17 @@ stack:
   min_origins: 26        # меньше года истории оценок — равные веса
   # Кандидаты — по представителю семейств: одномерные, драйверы (Китай, сырьё, рынок фьючерсов),
   # структурные, аналоги, индикатор. Деревья (lgbm_*, ridge_direct) не берём: переобучаются (см. ноутбук).
-  # cost_spread заменён на cost_shock, добавлен catch_up_china_big — обе прошли правило двух периодов
-  # в лаборатории идей (docs/IDEAS_LOG.md); ансамбль с ними лучше на 2017–23 и на 2024–26.
+  # cost_spread заменён на cost_shock, добавлены catch_up_china_big и catch_up_china_oil_big — прошли правило
+  # двух периодов в лаборатории идей (docs/IDEAS_LOG.md); ансамбль с ними лучше на 2017–23 и на 2024–26.
   candidates:
-    [naive, theta, arima, ar_x, catch_up_spot, catch_up_asym, catch_up_china_big, cost_shock, futures_drift,
+    [naive, theta, arima, ar_x, catch_up_spot, catch_up_asym, catch_up_china_big, catch_up_china_oil_big, cost_shock,
+     futures_drift,
      pressure, pressure_fut, pressure_med, pressure_fut_med, analogs, post_shock, ind_macd]
   methods: [equal, topk, inv, regime]
 
 # Финальный выбор (обоснование — notebooks/models_comparison.ipynb, раздел «Финальная модель и стратегия»):
 # прогноз — ансамбль с весами по группам горизонтов, подобранными только по прошлому:
-# точность как у лучшей одиночной модели (sMAPE 5.85 против 5.97 у naive), худшее окно вдвое мягче.
+# sMAPE 5.78 против 5.97 у naive на 242 датах, лучше любой одиночной модели, худшее окно вдвое мягче.
 forecast:
   model: ens_inv
   interval_levels: [0.8, 0.95]

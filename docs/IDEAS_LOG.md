@@ -107,3 +107,37 @@
 | catch_up_plus_china_big_lag2 | catch_up_asym | -0.033 | -0.292 | 5.903 | -0.065 | работает |
 | catch_up_plus_china_big_hl104 | catch_up_asym | -0.102 | -0.138 | 5.889 | -0.080 | работает |
 | placebo_catch_up_plus_gold_big | catch_up_asym | +0.063 | +0.061 | 6.062 | +0.094 | нет |
+
+## Как модель учится, прогон 2026-10-23 22:03
+
+Вариант против своей базовой модели (sMAPE, п.п., минус = лучше). Порог: -0.023 / -0.009
+
+| вариант | база | 2017–23 | 2024–26 | sMAPE | к naive | вердикт |
+|---|---|---|---|---|---|---|
+| catch_up_big_plus_fx_big | catch_up_china_big | +0.244 | +0.086 | 6.109 | +0.140 | нет |
+| catch_up_big_plus_oil_big | catch_up_china_big | -0.040 | -0.017 | 5.869 | -0.099 | работает |
+| catch_up_big_plus_own_big | catch_up_china_big | +0.012 | -0.075 | 5.894 | -0.074 | нет |
+| catch_up_big_plus_news_pvc | catch_up_china_big | +0.014 | +0.053 | 5.927 | -0.042 | нет |
+| placebo_catch_up_big_plus_btc_big | catch_up_china_big | +0.019 | +0.021 | 5.923 | -0.046 | нет |
+
+## Как модель учится, прогон 2026-10-23 22:03
+
+Вариант против своей базовой модели (sMAPE, п.п., минус = лучше). Порог: -0.023 / -0.009
+
+| вариант | база | 2017–23 | 2024–26 | sMAPE | к naive | вердикт |
+|---|---|---|---|---|---|---|
+| cost_shock_plus_brent | cost_shock | +0.056 | -0.094 | 6.016 | +0.048 | нет |
+| catch_up_big_oil_hl104 | catch_up_big_plus_oil_big | -0.083 | +0.109 | 5.833 | -0.136 | нет |
+| analogs_own_only | analogs | -0.014 | +0.145 | 6.382 | +0.413 | нет |
+| placebo_cost_shock_plus_gold | cost_shock | +0.098 | +0.044 | 6.081 | +0.113 | нет |
+
+## Как модель учится, прогон 2026-10-23 22:04
+
+Вариант против своей базовой модели (sMAPE, п.п., минус = лучше). Порог: -0.023 / -0.009
+
+| вариант | база | 2017–23 | 2024–26 | sMAPE | к naive | вердикт |
+|---|---|---|---|---|---|---|
+| catch_up_big_k15 | catch_up_asym | -0.086 | -0.109 | 5.908 | -0.061 | работает |
+| catch_up_big_plus_basis_big | catch_up_china_big | +0.044 | +0.023 | 5.942 | -0.026 | нет |
+| catch_up_big_plus_stale | catch_up_china_big | +0.057 | +0.042 | 5.957 | -0.012 | нет |
+| catch_up_big_plus_methanol_big | catch_up_china_big | +0.154 | -0.013 | 6.016 | +0.048 | нет |

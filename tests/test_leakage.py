@@ -38,14 +38,14 @@ def test_future_does_not_change_forecast(panel, cfg, model):
 
 NEW_MODELS = ["ar_x", "arima", "mean_revert", "post_shock", "catch_up_china", "cost_spread", "ind_mom4", "ind_mom13",
               "ind_ma_cross", "ind_macd", "ind_rsi", "ind_bollinger", "ind_breakout", "ta_trend", "ta_levels",
-              "lgbm_pool", "catch_up_asym", "pressure", "analogs", "cost_shock", "catch_up_china_big"]
+              "lgbm_pool", "catch_up_asym", "pressure", "analogs", "cost_shock", "catch_up_china_big", "catch_up_china_oil_big"]
 
 
 @pytest.mark.parametrize("model", NEW_MODELS)
 def test_future_does_not_change_new_models(panel, cfg, model):
     """То же для моделей из реестра: драйверы и пул задаём рядами синтетики."""
     cfg["group_ids"] = {"china": ["S010"], "costs": ["S001", "S007"], "arx": ["S010", "S001"],
-                        "china_external": ["S010"]}
+                        "china_external": ["S010"], "oil": ["S001"]}
     cfg["models"]["pool"] = ["S010", "S030"]
     rng = np.random.default_rng(1)
     spoiled = panel.copy()
