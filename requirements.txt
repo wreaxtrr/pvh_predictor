@@ -1,9 +1,10 @@
 numpy>=1.26
-pandas>=2.1
+pandas>=2.1,<4
 statsmodels>=0.14
 scikit-learn>=1.4
 lightgbm>=4.0
-pyxlsb>=1.0.10
+python-calamine>=0.2   # быстрое чтение .xlsb оргов
+pyxlsb>=1.0.10         # запасной вариант
 pyyaml>=6.0
 plotly>=5.18
 streamlit>=1.50

@@ -18,5 +18,5 @@ jobs:
       - name: Smoke-прогон на синтетике
         run: |
           python run.py demo-data
-          python run.py backtest --synthetic --models naive,holt_damped,comb --step 13
-          python run.py forecast --synthetic --model comb
+          python run.py backtest --synthetic --target S019 --models naive,holt_damped,comb --step 13
+          python run.py forecast --synthetic --target S019 --model comb

@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from .config import ROOT, resolve
-from .data import history_until, horizon_weeks, read_long, weekly_panel
+from .data import check_target, history_until, horizon_weeks, read_long, select_series, weekly_panel
 from .intervals import apply_intervals, random_walk_quantiles
 from .models import Context, build_model
 from .strategy import positions_from_forecast
@@ -33,7 +33,9 @@ def load_data(cfg: dict, synthetic: bool = False) -> tuple[pd.DataFrame, pd.Data
         long = read_long(path)
     else:
         long = read_long(data_file(cfg, False), str(resolve(cfg["paths"]["xlsb_glob"])))
-    return long, weekly_panel(long, cfg["weekly"]["agg"])
+        check_target(long, cfg["target"], cfg.get("target_name"))
+    panel_long = select_series(long, cfg.get("data", {}).get("exclude"))
+    return long, weekly_panel(panel_long, cfg["weekly"]["agg"])
 
 
 def output_dir(cfg: dict, synthetic: bool) -> Path:

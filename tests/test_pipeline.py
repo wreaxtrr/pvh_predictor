@@ -2,9 +2,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from pvh.backtest import leaderboard, make_origins, per_origin_metrics, run_backtest
-from pvh.data import horizon_weeks, normalize_long
+from pvh.data import check_target, horizon_weeks, normalize_long
 from pvh.external.futures import implied_log_drift
 from pvh.intervals import residual_quantiles
 from pvh.leadlag import lead_lag_table
@@ -22,6 +23,20 @@ def test_excel_serial_dates_and_series_ids(long_df):
         "Naphtha FOB Rotterdam", "Naphtha CIF NWE"}
 
 
+def test_orgs_raw_format():
+    """Формат файла оргов 2026-10-06: цена в k, служебная «выборка», дата уже datetime."""
+    raw = pd.DataFrame({
+        "report_date": pd.to_datetime(["2026-06-26", "2026-07-03", "2026-07-03"]),
+        "scenario": "факт", "frequency": "еженедельно",
+        "prod_version": ["A", "A", "B"], "k": [1.0, 1.1, 0.9], "выборка": "обучающая",
+    })
+    norm = normalize_long(raw)
+    assert norm["series_id"].nunique() == 2 and norm["price"].tolist() == [1.0, 1.1, 0.9]
+    check_target(norm, "S001", "A")
+    with pytest.raises(ValueError):
+        check_target(norm, "S002", "A")
+
+
 def test_backtest_and_leaderboard(panel, cfg):
     hist = panel.loc[:ORIGIN]
     origins = make_origins(hist, "S019", 52, step_weeks=26)
@@ -35,13 +50,14 @@ def test_backtest_and_leaderboard(panel, cfg):
 
 
 def test_forecast_and_submission_with_templates(panel, cfg):
-    weeks = horizon_weeks(ORIGIN, 52).strftime("%Y-%m-%d")
-    pd.DataFrame({"week_start": weeks, "horizon": range(1, 53), "forecast": np.nan}).to_csv(
+    H = cfg["horizon"]
+    weeks = horizon_weeks(ORIGIN, H).strftime("%Y-%m-%d")
+    pd.DataFrame({"week_start": weeks, "horizon": range(1, H + 1), "forecast": np.nan}).to_csv(
         cfg["paths"]["forecast_template"], index=False)
     pd.DataFrame({"week_start": weeks, "position": 0}).to_csv(cfg["paths"]["strategy_template"], index=False)
 
     df, last = make_forecast(panel, cfg, "comb", ORIGIN, "S019")
-    assert len(df) == 52 and (df["forecast"] > 0).all()
+    assert len(df) == H and (df["forecast"] > 0).all()
     assert (df["lo_95"] <= df["forecast"]).all() and (df["forecast"] <= df["hi_95"]).all()
     assert {"m_naive", "m_holt_damped", "m_theta"} <= set(df.columns)
 

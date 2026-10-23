@@ -14,7 +14,8 @@ import numpy as np
 import pandas as pd
 
 EXCEL_EPOCH = pd.Timestamp("1899-12-30")
-NON_KEY_COLS = {"report_date", "report_date_iso", "price", "date", "series_id"}
+# В файле оргов цена лежит в колонке k, а «выборка» — служебная пометка (в версии 2026-10-06 везде «обучающая»).
+NON_KEY_COLS = {"report_date", "report_date_iso", "price", "k", "date", "series_id", "выборка"}
 
 
 def excel_serial_to_date(x: pd.Series) -> pd.Series:
@@ -43,7 +44,7 @@ def read_long(csv_path: str | Path | None = None, xlsb_glob: str | None = None) 
     if csv_path is not None and Path(csv_path).exists():
         df = pd.read_csv(csv_path)
     elif xlsb_glob and (files := sorted(glob.glob(str(xlsb_glob)))):
-        df = pd.read_excel(files[0], engine="pyxlsb")
+        df = read_xlsb(files[-1])
     else:
         raise FileNotFoundError(
             f"Нет данных: ни {csv_path}, ни {xlsb_glob}. Положите файлы оргов в data/ "
@@ -52,13 +53,27 @@ def read_long(csv_path: str | Path | None = None, xlsb_glob: str | None = None) 
     return normalize_long(df)
 
 
+def read_xlsb(path: str | Path) -> pd.DataFrame:
+    try:
+        import python_calamine  # noqa: F401  — в разы быстрее, pyxlsb в pandas 3 объявлен устаревшим
+
+        return pd.read_excel(path, engine="calamine")
+    except ImportError:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return pd.read_excel(path, engine="pyxlsb")
+
+
 def normalize_long(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
+    if "price" not in df.columns and "k" in df.columns:
+        df = df.rename(columns={"k": "price"})
     if "report_date_iso" in df.columns:
         df["date"] = pd.to_datetime(df["report_date_iso"])
     elif "report_date" in df.columns:
         rd = df["report_date"]
         df["date"] = excel_serial_to_date(rd) if pd.api.types.is_numeric_dtype(rd) else pd.to_datetime(rd)
+        df["date"] = df["date"].astype("datetime64[ns]")
     else:
         raise KeyError("Нет колонки с датой (report_date_iso / report_date)")
     df["price"] = pd.to_numeric(df["price"], errors="coerce")
@@ -83,16 +98,41 @@ def assign_series_ids(df: pd.DataFrame) -> pd.Series:
 
 
 def build_catalog(long: pd.DataFrame) -> pd.DataFrame:
-    name_cols = [c for c in ("nomenclature_ru", "prod_version", "location", "basis") if c in long.columns]
+    name_cols = [c for c in ("prod_version", "basis") if c in long.columns]
     g = long.groupby("series_id")
     cat = pd.DataFrame({"start": g["date"].min(), "end": g["date"].max(), "n_obs": g.size()})
-    if "frequency" in long.columns:
-        cat["frequency"] = g["frequency"].first()
+    for c in ("frequency", "scenario", "nomenclature_ru", "currency"):
+        if c in long.columns:
+            cat[c] = g[c].first()
     if name_cols:
         cat["name"] = g[name_cols].first().astype(str).agg(" | ".join, axis=1)
     else:
         cat["name"] = cat.index
     return cat.reset_index()
+
+
+def select_series(long: pd.DataFrame, exclude: dict | None = None) -> pd.DataFrame:
+    """Убираем ряды по значениям мета-колонок, например {"frequency": ["ежемесячно"]}.
+
+    Месячные ряды датированы 1-м числом месяца, и неясно, известно ли значение в этот день
+    или это среднее за месяц вперёд — чтобы не рисковать утечкой, по умолчанию их не берём.
+    """
+    keep = pd.Series(True, index=long.index)
+    for col, values in (exclude or {}).items():
+        if col in long.columns:
+            keep &= ~long[col].isin(values)
+    return long[keep]
+
+
+def check_target(long: pd.DataFrame, target: str, expected_name: str | None) -> None:
+    """series_id назначаются по числу наблюдений — при новой версии файла цель может «переехать»."""
+    if not expected_name or "prod_version" not in long.columns:
+        return
+    names = long.loc[long["series_id"] == target, "prod_version"].unique()
+    if expected_name not in names:
+        found = long.loc[long["prod_version"] == expected_name, "series_id"].unique()
+        raise ValueError(f"Цель {target} = {list(names)}, а ожидали «{expected_name}» (он сейчас: {list(found)}). "
+                         "Поправьте target в config.yaml.")
 
 
 def weekly_panel(long: pd.DataFrame, agg: str = "last") -> pd.DataFrame:

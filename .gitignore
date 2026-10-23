@@ -22,3 +22,5 @@ data/*.csv
 data/*.xlsb
 data/*.xlsx
 data/raw/
+# документы и выгрузки оргов
+data/orgs/
