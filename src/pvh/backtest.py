@@ -44,6 +44,11 @@ def run_backtest(panel: pd.DataFrame, target: str, model_names: list[str], cfg: 
             models[name] = build_model(name, cfg)
         except Exception as e:  # например, нет файла с фьючерсами
             warnings.warn(f"Пропускаю модель {name}: {e}")
+            continue
+        missing = [c for c in getattr(models[name], "required_series", lambda: [])() if c not in panel.columns]
+        if missing:
+            warnings.warn(f"Пропускаю модель {name}: нет рядов {missing} (не скачаны внешние данные?)")
+            del models[name]
 
     records = []
     t0 = time.time()
@@ -80,7 +85,33 @@ def per_origin_metrics(records: pd.DataFrame, deadband: float = 0.0, mode: str =
     return pd.DataFrame(rows)
 
 
-def leaderboard(per_origin: pd.DataFrame, baseline: str = "naive", recent_share: float = 0.25) -> pd.DataFrame:
+def dm_test(diff: pd.Series, lag: int) -> tuple[float, float]:
+    """Тест Диболда–Мариано: t-статистика средней разницы ошибок и двусторонний p-value.
+
+    Соседние отсечки перекрываются по горизонту, поэтому ошибка среднего — по Ньюи–Уэсту с лагом lag.
+    """
+    from scipy import stats
+
+    d = np.asarray(pd.Series(diff).dropna(), dtype=float)
+    n = len(d)
+    if n < 3 or np.allclose(d, 0):
+        return 0.0, 1.0
+    u = d - d.mean()
+    var = u @ u / n + 2 * sum((1 - k / (lag + 1)) * (u[k:] @ u[:-k]) / n for k in range(1, min(lag, n - 1) + 1))
+    t = d.mean() / np.sqrt(max(var, 1e-12) / n)
+    return float(t), float(2 * stats.norm.sf(abs(t)))
+
+
+def _overlap_lag(origins, horizon: int = 13) -> int:
+    """Сколько соседних отсечек делят недели горизонта (шаг между отсечками → лаг для Ньюи–Уэста)."""
+    if len(origins) < 2:
+        return 0
+    step = max(1, int(pd.Series(pd.DatetimeIndex(origins)).diff().dt.days.median() // 7))
+    return int(np.ceil(horizon / step))
+
+
+def leaderboard(per_origin: pd.DataFrame, baseline: str = "naive", recent_share: float = 0.25,
+                horizon: int = 13) -> pd.DataFrame:
     po = per_origin.copy()
     cols = ["smape", "smape_h1", "smape_h4", "smape_h13", "pnl_pct", "pnl_buy_hold_pct", "pnl_oracle_pct"]
     cols = [c for c in cols if c in po.columns]
@@ -96,5 +127,9 @@ def leaderboard(per_origin: pd.DataFrame, baseline: str = "naive", recent_share:
         base = po[po["model"] == baseline].set_index("origin")["smape"]
         po["beats_base"] = po["smape"].to_numpy() < base.reindex(po["origin"]).to_numpy()
         lb[f"beats_{baseline}_share"] = po.groupby("model")["beats_base"].mean()
+        lag = _overlap_lag(origins, horizon)
+        lb[f"dm_p_vs_{baseline}"] = {
+            m: dm_test(g.set_index("origin")["smape"] - base, lag)[1] if m != baseline else np.nan
+            for m, g in po.groupby("model")}
     lb["n_origins"] = po.groupby("model")["smape"].count()
     return lb.sort_values("smape").round(3)

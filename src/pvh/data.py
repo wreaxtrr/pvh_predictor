@@ -14,7 +14,8 @@ import numpy as np
 import pandas as pd
 
 EXCEL_EPOCH = pd.Timestamp("1899-12-30")
-NON_KEY_COLS = {"report_date", "report_date_iso", "price", "date", "series_id"}
+NON_KEY_COLS = {"report_date", "report_date_iso", "price", "date", "series_id", "выборка"}
+PRICE_ALIASES = ("price", "k")  # в выдаче 2026 года цена лежит в колонке k
 
 
 def excel_serial_to_date(x: pd.Series) -> pd.Series:
@@ -54,6 +55,11 @@ def read_long(csv_path: str | Path | None = None, xlsb_glob: str | None = None) 
 
 def normalize_long(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
+    if "price" not in df.columns:
+        alias = next((c for c in PRICE_ALIASES if c in df.columns), None)
+        if alias is None:
+            raise KeyError(f"Нет колонки с ценой ({', '.join(PRICE_ALIASES)})")
+        df = df.rename(columns={alias: "price"})
     if "report_date_iso" in df.columns:
         df["date"] = pd.to_datetime(df["report_date_iso"])
     elif "report_date" in df.columns:
@@ -74,7 +80,7 @@ def assign_series_ids(df: pd.DataFrame) -> pd.Series:
     При равном числе наблюдений порядок может не совпасть с оргами — сверяйте с series_catalog.csv.
     """
     keys = [c for c in df.columns if c not in NON_KEY_COLS]
-    key = df[keys].astype(str).agg(" | ".join, axis=1)
+    key = df[keys].fillna("(н/д)").astype(str).agg(" | ".join, axis=1)
     counts = key.value_counts().rename("n").reset_index()
     counts.columns = ["key", "n"]
     counts = counts.sort_values(["n", "key"], ascending=[False, True])

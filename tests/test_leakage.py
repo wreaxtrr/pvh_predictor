@@ -7,7 +7,8 @@ from pvh.backtest import run_backtest
 from pvh.data import history_until, weekly_panel
 
 ORIGIN = pd.Timestamp("2024-03-04")
-FAST_MODELS = ["naive", "drift", "snaive", "ses", "holt", "holt_damped", "theta", "comb", "ridge_direct", "lgbm_direct"]
+FAST_MODELS = ["naive", "drift", "snaive", "ses", "holt", "holt_damped", "theta", "comb", "ridge_direct", "lgbm_direct",
+               "driver_ridge"]
 
 
 def test_panel_slice_equals_point_in_time_cut(long_df):

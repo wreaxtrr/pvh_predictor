@@ -9,5 +9,9 @@ plotly>=5.18
 streamlit>=1.50
 pytest>=8.0
 
+# Ноутбуки (notebooks/): ядро и рендер plotly в Jupyter/VS Code
+ipykernel>=6.29
+nbformat>=5.9
+
 # Опционально — открытые данные китайских бирж (фьючерсы DCE на ПВХ):
 # akshare

@@ -33,7 +33,15 @@ def load_data(cfg: dict, synthetic: bool = False) -> tuple[pd.DataFrame, pd.Data
         long = read_long(path)
     else:
         long = read_long(data_file(cfg, False), str(resolve(cfg["paths"]["xlsb_glob"])))
-    return long, weekly_panel(long, cfg["weekly"]["agg"])
+    panel = weekly_panel(long, cfg["weekly"]["agg"])
+    if not synthetic:  # внешние ряды (фьючерсы DCE) — колонками панели, той же недельной сеткой
+        from .external.futures import weekly_series
+
+        m = cfg.get("models", {})
+        paths = [resolve(m[k]) if m.get(k) else None for k in ("futures_main", "futures_curve")]
+        ext = weekly_series(*paths, panel.index)
+        panel = panel.join(ext[[c for c in ext.columns if c not in panel.columns]])
+    return long, panel
 
 
 def output_dir(cfg: dict, synthetic: bool) -> Path:

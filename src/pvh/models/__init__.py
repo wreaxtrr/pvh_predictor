@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from ..config import resolve
 from .base import Context, Forecaster, SeriesForecaster
+from .drivers import DriverRidge
 from .ensemble import Ensemble
 from .ml import DEFAULT_TRAIN_H, DirectML
 from .stats import SES, Drift, Holt, Naive, SeasonalNaive, Theta
@@ -24,6 +25,29 @@ def _futures(cfg):
     from ..external.futures import FuturesDrift
 
     return FuturesDrift(resolve(cfg["models"]["futures_curve"]))
+
+
+def _driver(params: dict):
+    def make(cfg):
+        p = dict(params)
+        return DriverRidge(drivers=p.pop("drivers", []), **p)
+    return make
+
+
+def _stack(cfg):
+    from ..stacking import StackEnsemble
+
+    st = cfg.get("stack", {})
+    path = resolve(st.get("weights_file") or resolve(cfg["paths"]["outputs"]) / "stack_weights.csv")
+    return StackEnsemble(path, builder=lambda n: build_model(n, cfg))
+
+
+def _switch(cfg):
+    from ..stacking import HorizonSwitch
+
+    sw = cfg.get("switch", {})
+    path = resolve(sw.get("choice_file") or resolve(cfg["paths"]["outputs"]) / "switch_choice.csv")
+    return HorizonSwitch(path, builder=lambda n: build_model(n, cfg))
 
 
 def _ensemble(cfg):
@@ -46,15 +70,26 @@ _FACTORIES = {
     "lgbm_direct": _direct("lgbm"),
     "futures_drift": _futures,
     "ensemble": _ensemble,
+    "stack": _stack,
+    "switch": _switch,
 }
 
-AVAILABLE = sorted(_FACTORIES)
+AVAILABLE = sorted([*_FACTORIES, "driver_ridge"])  # + варианты из models.driver_variants
+
+
+def _driver_factories(cfg: dict) -> dict:
+    """driver_ridge — из models.driver_model; варианты для сравнения — из models.driver_variants."""
+    m = cfg.get("models", {})
+    out = {"driver_ridge": _driver(m.get("driver_model") or {"drivers": m.get("drivers", [])})}
+    out.update({name: _driver(p) for name, p in (m.get("driver_variants") or {}).items()})
+    return out
 
 
 def build_model(name: str, cfg: dict) -> Forecaster:
-    if name not in _FACTORIES:
-        raise KeyError(f"Нет модели '{name}'. Есть: {', '.join(AVAILABLE)}")
-    model = _FACTORIES[name](cfg)
+    factories = {**_FACTORIES, **_driver_factories(cfg)}
+    if name not in factories:
+        raise KeyError(f"Нет модели '{name}'. Есть: {', '.join(sorted(factories))}")
+    model = factories[name](cfg)
     model.name = name
     return model
 

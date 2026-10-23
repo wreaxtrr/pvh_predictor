@@ -2,26 +2,50 @@
 
 paths:
   long_csv: data/pvc_predictors_long.csv        # производный файл оргов (series_id + report_date_iso)
-  xlsb_glob: data/*.xlsb                        # запасной вариант — исходный .xlsb
+  xlsb_glob: data/*.xlsb                        # исходный .xlsb оргов (выдача 2026: цена в колонке k)
   synthetic_csv: data/synthetic/pvc_predictors_long.csv
   forecast_template: templates/forecast_template.csv   # week_start,horizon,forecast
   strategy_template: templates/strategy_template.csv   # week_start,position
   outputs: outputs
 
-target: S019            # ПВХ CFR Shanghai — цель по умолчанию
-origin: 2025-07-28      # week_start последней известной недели (данные выданы по 2025-08-03)
-horizon: 52
+target: S004            # ПВХ SG-5 (Китай) DAP Достык — цель по умолчанию в ТЗ 2026
+origin: 2026-06-29      # week_start последней известной недели цели (последнее наблюдение 2026-07-03)
+horizon: 13
 
 weekly:
   agg: last             # как сворачивать дневные ряды в неделю: last | mean
 
 models:
   # Драйверы для ML-моделей и сценариев. После EDA уточнить + добавить лидеров из `python run.py leadlag`.
-  drivers: [S001, S002, S003, S007, S030]
+  drivers: [DCE_V, S024, S027, S015]   # для ridge/lgbm_direct: главный контракт DCE + недельные лидеры K-67 (лаг 1 нед.); месячные S101/S103/S092 датированы 1-м числом — утечка
   # Доп. ряды для «глобальной» ML-модели (другие марки/рынки ПВХ). Пусто = учимся только на цели.
   pool: []
-  ml_train_horizons: [1, 2, 3, 4, 6, 8, 10, 13, 17, 21, 26, 30, 35, 39, 45, 52]
+  ml_train_horizons: [1, 2, 3, 4, 5, 6, 8, 10, 13]
   futures_curve: data/external/dce_pvc_futures.csv   # date,contract,close — см. src/pvh/external/futures.py
+  futures_main: data/external/dce_pvc_main.csv      # V0 — непрерывный главный контракт (с 2009)
+  # Внешние ряды попадают в панель колонками: DCE_V (закрытие V0), DCE_V_OI (открытый интерес V0),
+  # DCE_V_TS13 (наклон кривой на 13 недель — только если скачана кривая futures_curve).
+
+  # naive + сжатая поправка от драйверов (src/pvh/models/drivers.py) — модель driver_ridge
+  driver_model:
+    drivers: [DCE_V]
+    ret_lags: [1, 2, 4]
+    alpha: 3.0      # выбрано бэктестом: при alpha 1 sMAPE тот же, но выигрыш у naive менее стабилен по годам
+  # Варианты для сравнения: python run.py backtest --models naive,drv_dce,drv_dce_cn,...
+  # Варианты с DCE_V_TS13 пропускаются, пока не скачана кривая (python run.py fetch-futures).
+  driver_variants:
+    drv_dce_a03: {drivers: [DCE_V], alpha: 0.3}
+    drv_dce_a1: {drivers: [DCE_V], alpha: 1.0}
+    drv_dce_a10: {drivers: [DCE_V], alpha: 10.0}
+    drv_dce_l1: {drivers: [DCE_V], ret_lags: [1]}
+    drv_dce_rel: {drivers: [DCE_V], relative: true}
+    drv_dce_hl: {drivers: [DCE_V], halflife: 156}
+    drv_dce_oi: {drivers: [DCE_V, DCE_V_OI]}
+    drv_dce_nj: {drivers: [DCE_V, S024]}
+    drv_dce_cn: {drivers: [DCE_V, S071, S072]}
+    drv_nj: {drivers: [S024]}
+    drv_ts: {drivers: [], levels: [DCE_V_TS13]}
+    drv_dce_ts: {drivers: [DCE_V], levels: [DCE_V_TS13]}
 
 ensemble:
   members: [naive, holt_damped, theta, lgbm_direct]
@@ -29,16 +53,33 @@ ensemble:
   fade: {lgbm_direct: 8}   # вес члена падает вдвое каждые N недель горизонта
   how: mean                # mean (взвешенное в логарифмах) | median
 
+# Стек: naive × exp(Σ w·log(член/naive)), веса ≥ 0 из бэктеста по корзинам горизонтов (src/pvh/stacking.py).
+# В бэктесте веса учатся только на прошлых отсечках; боевые веса -> outputs/stack_weights.csv.
+stack:
+  members: [theta, holt_damped, driver_ridge]   # lgbm_direct проверен: в стеке ухудшает (6.54 против 6.45 с 2020)
+  buckets: [[1, 2], [3, 6], [7, 13]]   # на h=1–2 цена чаще всего не меняется — пусть веса решат отдельно
+  min_past_origins: 52
+
+# Переключатель: на ближние / средние / дальние горизонты — одна лучшая модель (src/pvh/stacking.py).
+# В бэктесте лучшая выбирается только по прошлым отсечкам; боевой выбор -> outputs/switch_choice.csv.
+switch:
+  candidates: [theta, holt_damped, driver_ridge, drv_dce_a1, drv_dce_a10, lgbm_direct, ensemble]
+  buckets: [[1, 4], [5, 8], [9, 13]]
+  min_past_origins: 52
+
 backtest:
-  first_origin: 2021-06-07
-  step_weeks: 4
+  first_origin: 2018-01-01
+  step_weeks: 2
   min_history_weeks: 52
-  models: [naive, drift, snaive, ses, holt, holt_damped, theta, comb, ridge_direct, lgbm_direct, ensemble]
+  models: [naive, drift, snaive, ses, holt, holt_damped, theta, comb, ridge_direct, lgbm_direct, ensemble, driver_ridge, drv_dce_a1, drv_dce_a10, stack, switch]
 
 forecast:
-  model: ensemble
+  model: stack     # веса — outputs/stack_weights.csv, их пишет `run.py backtest`
   interval_levels: [0.8, 0.95]
 
 strategy:
-  mode: step       # step: sign(f[t] - f[t-1]); level: sign(f[t] - последняя известная цена)
+  # step: sign(f[t] - f[t-1]); level: sign(f[t] - последняя известная цена).
+  # level: на бэктесте driver_ridge 3.06% за 13 нед. против 0.75% у step (step ловит шум формы пути);
+  # правило выбрано по отсечкам до 2022 и осталось лучшим на 2022+ (1.84% против −0.98% у step).
+  mode: level
   deadband: 0.0    # относительное изменение, ниже которого позиция = 0 (0.005 = 0.5%)

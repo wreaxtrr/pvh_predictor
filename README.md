@@ -48,9 +48,10 @@ pytest
 | `python run.py holdout` | оценка после боевой отсечки (если данные есть) | в консоль |
 | `python run.py forecast [--model ensemble]` | боевой прогноз + файлы для сдачи | `outputs/submission/forecast.csv`, `strategy.csv` |
 | `python run.py leadlag` | какие ряды опережают цель | `outputs/leadlag.csv` |
-| `python run.py fetch-futures` | фьючерсы DCE на ПВХ (нужен `pip install akshare`) | `data/external/dce_pvc_futures.csv` |
+| `python run.py fetch-futures [--source sina\|dce] [--skip-main]` | фьючерсы DCE на ПВХ: главный контракт V0 и кривая (нужен `akshare`) | `data/external/dce_pvc_main.csv`, `data/external/dce_pvc_futures.csv` |
+| `bash scripts/futures_curve.sh [dce]` | скачать кривую и сравнить модели с наклоном кривой | `outputs/curve/` |
 
-Общие флаги: `--synthetic`, `--target S082`, `--origin 2025-07-28`, `--config path.yaml`.
+Общие флаги: `--synthetic`, `--target S082`, `--origin 2025-07-28`, `--config path.yaml`, `--outputs outputs/exp1`.
 С `--synthetic` всё пишется в `outputs/synthetic/`, чтобы прогноз по синтетике не уехал в сдачу.
 
 ## Модели
@@ -62,10 +63,24 @@ pytest
 | `comb` | среднее naive + holt_damped + theta в логарифмах |
 | `ridge_direct`, `lgbm_direct` | direct-модели на лог-доходностях: своя модель на горизонт, признаки — лаги цели и драйверов, z-score спредов, сезонность; `models.pool` — «глобальная» модель на нескольких рядах ПВХ |
 | `futures_drift` | последняя цена × наклон фьючерсной кривой DCE на дату отсечки |
+| `driver_ridge` | naive + сжатая поправка от драйверов: своя ridge на каждый горизонт по доходностям главного контракта DCE за 1/2/4 недели (`models.driver_model`); варианты для абляции — `models.driver_variants` |
 | `ensemble` | взвешенный ансамбль из `config.yaml`; вес ML-членов затухает с горизонтом (`fade`) |
+| `stack` | naive × exp(Σ w·log(член/naive)), 0 ≤ w ≤ 1: веса минимизируют \|лог-ошибку\| на бэктесте по корзинам горизонтов (`stack` в конфиге). В бэктесте веса учатся только на прошлых отсечках; боевые — `outputs/stack_weights.csv` |
 
 Добавить модель: класс с `predict(ctx) -> np.ndarray` (или `_forecast` для `SeriesForecaster`)
 в `src/pvh/models/`, строка в `_FACTORIES` в `src/pvh/models/__init__.py`, имя — в `backtest.models`.
+
+## Внешние данные
+
+Оргкомитет разрешил внешние данные (с указанием источников). Используем:
+
+| Ряд в панели | Что это | Источник |
+|---|---|---|
+| `DCE_V`, `DCE_V_OI` | фьючерс на ПВХ Даляньской товарной биржи (DCE), главный контракт V0: закрытие и открытый интерес, последний торговый день недели | Sina Finance через [akshare](https://github.com/akfamily/akshare) (`futures_main_sina`) |
+| `DCE_V_TS13` | наклон фьючерсной кривой V на 13 недель (МНК по контрактам в пределах года) | Sina (`futures_zh_daily_sina`, контракты с V1903 — торги с 2018 года) через akshare; сайт DCE (`get_futures_daily`, с 2009) закрыт антибот-защитой |
+
+Внешние ряды попадают в недельную панель по дате торгов и обрезаются по отсечке так же, как данные оргов
+(тест `test_futures_weekly_value_ignores_later_trades`).
 
 ## Защита от утечек (за них дисквалификация)
 

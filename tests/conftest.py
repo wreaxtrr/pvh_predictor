@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -27,4 +28,9 @@ def cfg(tmp_path):
     c["paths"]["forecast_template"] = str(tmp_path / "forecast_template.csv")
     c["paths"]["strategy_template"] = str(tmp_path / "strategy_template.csv")
     c["paths"]["outputs"] = str(tmp_path / "outputs")
+    # синтетика устроена по выдаче 2025 года — не зависим от боевых target/origin/horizon/drivers
+    c.update(target="S019", origin=pd.Timestamp("2025-07-28"), horizon=52)
+    c["models"]["drivers"] = ["S001", "S002", "S003", "S007", "S030"]
+    c["models"]["driver_model"] = {"drivers": ["S010"]}   # в синтетике внутренний китайский ПВХ ведёт S019
+    c["models"]["ml_train_horizons"] = [1, 2, 3, 4, 6, 8, 10, 13, 17, 21, 26, 30, 35, 39, 45, 52]
     return c
