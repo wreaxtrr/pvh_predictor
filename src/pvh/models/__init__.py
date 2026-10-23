@@ -10,7 +10,7 @@ from ..config import resolve
 from . import direct as D
 from .base import Context, Forecaster, SeriesForecaster
 from .direct import DirectLinear
-from .ensemble import Ensemble
+from .ensemble import Ensemble, HorizonBlend
 from .ml import DEFAULT_TRAIN_H, DirectML
 from .stats import ARIMA, SES, Drift, Holt, Naive, SeasonalNaive, Theta
 
@@ -140,6 +140,7 @@ _FACTORIES = {
     "catch_up_smooth": _lin(lambda cfg: D.f_smooth_catch_up(_group(cfg, "china_external")), pooled=False),
     "pressure_plus": _pressure_plus,
     "band_tar": _band_tar,
+    "horizon_blend": lambda cfg: HorizonBlend("naive", ["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg)),
     "blend_gaps_pressure": lambda cfg: Ensemble(["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg),
                                                 name="blend_gaps_pressure"),
     "catch_up_china_oil_big": _lin(lambda cfg: D.combine(D.f_catch_up_asym(_group(cfg, "china_external")),

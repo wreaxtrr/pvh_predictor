@@ -49,3 +49,30 @@ class Ensemble(Forecaster):
         if self.how == "median":
             return np.exp(np.median(L, axis=0))
         return np.exp((L * W).sum(axis=0) / W.sum(axis=0))
+
+
+class HorizonBlend(Forecaster):
+    """Разные модели на разных неделях: на 1-й неделе — опорная модель (naive: цена чаще всего стоит),
+    к неделе ramp_weeks + 1 вес плавно переходит к смеси основных моделей (геометрическое среднее)."""
+
+    def __init__(self, anchor: str, members, builder: Callable[[str], Forecaster], ramp_weeks: int = 3,
+                 name: str = "horizon_blend"):
+        self.anchor = anchor
+        self.members = list(members)
+        self.ramp_weeks = ramp_weeks
+        self.name = name
+        self._builder = builder
+        self._models: dict[str, Forecaster] = {}
+
+    def _f(self, m: str, ctx: Context) -> np.ndarray:
+        if m not in ctx.cache:
+            if m not in self._models:
+                self._models[m] = self._builder(m)
+            ctx.cache[m] = self._models[m].predict(ctx)
+        return np.asarray(ctx.cache[m], dtype=float)
+
+    def predict(self, ctx: Context) -> np.ndarray:
+        h = np.arange(1, ctx.horizon + 1)
+        w = np.clip((h - 1) / self.ramp_weeks, 0.0, 1.0)          # вес основных моделей: 0 → 1
+        core = np.exp(np.mean([np.log(self._f(m, ctx)) for m in self.members], axis=0))
+        return np.exp((1 - w) * np.log(self._f(self.anchor, ctx)) + w * np.log(core))
