@@ -28,3 +28,4 @@ data/orgs/
 # Ноутбуки с выводом тяжёлые (десятки МБ) — собираются скриптом scripts/make_model_notebook.py
 notebooks/*.ipynb
 notebooks/*.html
+!notebooks/final.ipynb

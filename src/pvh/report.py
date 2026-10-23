@@ -320,7 +320,7 @@ def dm_table(records: pd.DataFrame, models, baseline: str = "naive", lag: int = 
 
 
 def plot_final_ensemble(df: pd.DataFrame, panel_y: pd.Series, origin, members: dict, title: str,
-                        history_weeks: int = 39):
+                        history_weeks: int = 39, label: str = "ансамбль (сдача)", members_label: str = "члены ансамбля"):
     """Боевой прогноз ансамбля: интервалы, прогнозы всех членов (тонкие серые) и позиции стратегии."""
     o = pd.Timestamp(origin)
     hist = panel_y.loc[o - pd.Timedelta(weeks=history_weeks): o].dropna()
@@ -330,8 +330,8 @@ def plot_final_ensemble(df: pd.DataFrame, panel_y: pd.Series, origin, members: d
     ax.fill_between(df["week_start"], df["lo_80"], df["hi_80"], color=MODEL, alpha=0.20, lw=0, label="80%")
     for m, f in members.items():
         ax.plot(df["week_start"], f, color=MUTED, lw=0.8, alpha=0.8)
-    ax.plot([], [], color=MUTED, lw=0.8, label="члены ансамбля")
-    ax.plot(df["week_start"], df["forecast"], color=MODEL, lw=2.4, label="ансамбль (сдача)")
+    ax.plot([], [], color=MUTED, lw=0.8, label=members_label)
+    ax.plot(df["week_start"], df["forecast"], color=MODEL, lw=2.4, label=label)
     ax.axvline(o, color=MUTED, ls=":")
     ax.set_title(title, loc="left")
     ax.legend(loc="upper left", fontsize=8.5, ncol=2)
@@ -382,3 +382,59 @@ def lead_lag_network(panel: pd.DataFrame, nodes: dict[str, str], since="2019-01-
     t = pd.DataFrame(rows)
     keep = (t["t"] > min_t) & (t["corr"].abs() > t["обратно"] + 0.05)
     return t[keep].sort_values("t", ascending=False).round(3).reset_index(drop=True)
+
+
+def plot_horizon_weights(anchor="naive", members=("big_gaps", "pressure_plus"), ramp_weeks=3, horizon=13):
+    """Из чего состоит прогноз на каждой неделе (схема horizon_blend)."""
+    h = np.arange(1, horizon + 1)
+    w = np.clip((h - 1) / ramp_weeks, 0, 1)
+    parts = {anchor: 1 - w, **{m: w / len(members) for m in members}}
+    colors = [MUTED, MODEL, ALT]
+    fig, ax = plt.subplots(figsize=(7.5, 3.2))
+    bottom = np.zeros(horizon)
+    for (name, v), c in zip(parts.items(), colors):
+        ax.bar(h, v, bottom=bottom, color=c, width=0.8, edgecolor=SURFACE, linewidth=2, label=name)
+        bottom += v
+    ax.set_xticks(h)
+    ax.set_xlabel("неделя прогноза")
+    ax.set_ylabel("доля в прогнозе")
+    ax.set_ylim(0, 1.05)
+    ax.set_title("Разные модели на разных неделях: из чего собран прогноз", loc="left")
+    ax.legend(ncol=3, fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, -0.22))
+    ax.grid(axis="x", visible=False)
+    fig.tight_layout()
+    return fig
+
+
+def shock_table(panel: pd.DataFrame, cols: dict, pre="2026-02-23", peak="2026-03-16", now=None) -> pd.DataFrame:
+    """Насколько ряды выросли в мартовский шок и сколько отдали к дате отсечки."""
+    p = panel[[c for c in cols.values() if c in panel]].ffill(limit=3)
+    now = p.index[-2] if now is None else pd.Timestamp(now)
+    pre, peak = pd.Timestamp(pre), pd.Timestamp(peak)
+    rows = []
+    for label, c in cols.items():
+        if c not in p:
+            continue
+        a, b, n = p.loc[pre, c], p.loc[peak, c], p.loc[now, c]
+        rows.append({"ряд": label, "рост в шок, %": 100 * (b / a - 1), "сейчас к доударному, %": 100 * (n / a - 1),
+                     "отдано от хода, %": 100 * (b - n) / (b - a) if b != a else np.nan})
+    return pd.DataFrame(rows).set_index("ряд").round(1)
+
+
+def plot_shock(tab: pd.DataFrame, highlight: str = "Достык (цель)"):
+    """Гантели: рост к пику и где ряд сейчас, относительно доударного уровня."""
+    t = tab.sort_values("сейчас к доударному, %")
+    fig, ax = plt.subplots(figsize=(8, 0.45 * len(t) + 1.2))
+    y = np.arange(len(t))
+    for i, (name, r) in enumerate(t.iterrows()):
+        c = ALT if name == highlight else MODEL
+        ax.plot([r["сейчас к доударному, %"], r["рост в шок, %"]], [i, i], color=GRID, lw=3, zorder=1)
+        ax.scatter(r["рост в шок, %"], i, s=55, color=SURFACE, edgecolor=c, linewidth=2, zorder=2)
+        ax.scatter(r["сейчас к доударному, %"], i, s=55, color=c, zorder=3)
+    ax.axvline(0, color=INK_2, lw=1)
+    ax.set_yticks(y, t.index)
+    ax.set_xlabel("% к уровню до шока (23.02.2026)")
+    ax.set_title("Мартовский шок: ○ пик (16.03), ● на дату отсечки (03.07)", loc="left")
+    ax.grid(axis="y", visible=False)
+    fig.tight_layout()
+    return fig

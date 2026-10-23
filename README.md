@@ -57,7 +57,8 @@ pytest                             # в т.ч. тесты на утечку бу
 | `python run.py leadlag` | какие ряды опережают цель | `outputs/leadlag.csv` |
 | `python run.py fetch-external [--only spot,news]` | внешние ряды до отсечки | `data/external/*.csv` |
 | `python run.py fetch-futures` | все контракты ПВХ на DCE (кривая на каждую дату) | `data/external/dce_pvc_futures.csv` |
-| `python scripts/make_model_notebook.py` | ноутбук сравнения моделей | `notebooks/models_comparison.ipynb` |
+| `python scripts/make_final_notebook.py` | **итоговый ноутбук под защиту** | `notebooks/final.ipynb` (в репозитории) |
+| `python scripts/make_model_notebook.py` | подробное сравнение всех моделей | `notebooks/models_comparison.ipynb` |
 | `python scripts/idea_lab_run.py`, `ensemble_lab.py`, `variant_lab.py` | лаборатория идей | `docs/IDEAS_LOG.md` |
 | `streamlit run app/dashboard.py` | дашборд | — |
 
