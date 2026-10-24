@@ -51,3 +51,19 @@ def test_alert_signals_are_causal(ext_panel):
 def test_episodes_keep_first_firing_only():
     d = pd.Series([0, 1, 1, 1, 0, 0, 0, 1, -1, -1, 0], dtype=float)
     assert episodes(d).tolist() == [0, 1, 0, 0, 0, 0, 0, 1, -1, 0, 0]
+
+
+def test_scaled_quantiles_follow_current_volatility():
+    from pvh.intervals import scaled_quantiles
+
+    rng = np.random.default_rng(3)
+    origins = pd.date_range("2017-01-02", periods=200, freq="W-MON")
+    scale = pd.Series(rng.uniform(0.01, 0.03, len(origins)), index=origins)
+    rows = [{"model": "m", "origin": o, "h": h, "forecast": 1.0, "actual": float(np.exp(scale[o] * rng.normal() * np.sqrt(h)))}
+            for o in origins for h in range(1, 14)]
+    rec = pd.DataFrame(rows)
+    q1 = scaled_quantiles(rec, "m", scale, 0.01)
+    q2 = scaled_quantiles(rec, "m", scale, 0.02)
+    np.testing.assert_allclose(q2.to_numpy(), 2 * q1.to_numpy())          # ширина пропорциональна текущей волатильности
+    assert (q1["hi_80"].diff().dropna() >= 0).all() and (q1["lo_80"].diff().dropna() <= 0).all()
+    assert scaled_quantiles(rec.head(50), "m", scale, 0.01) is None       # мало данных — без масштаба

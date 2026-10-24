@@ -115,6 +115,7 @@ stack:
 forecast:
   model: horizon_blend
   interval_levels: [0.8, 0.95]
+  interval_scale: china_vol   # интервал шире в турбулентный рынок (волатильность Китая за 13 недель); none — без масштаба
 
 # Стратегия — по модели шагов pressure_plus (pressure + находки лаборатории): та же оценка по рубрике жюри,
 # что у ансамбля, но выше P&L и ниже просадка; лучше обычного pressure на обоих периодах (src/pvh/strategy_eval.py).

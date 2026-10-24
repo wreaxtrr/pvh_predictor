@@ -149,6 +149,12 @@ def make_forecast(panel: pd.DataFrame, cfg: dict, model_name: str, origin, targe
     last = float(y.iloc[-1])
 
     q = qtable if qtable is not None else random_walk_quantiles(y, H, cfg["forecast"]["interval_levels"])
+    if cfg["forecast"].get("interval_scale") == "china_vol" and records is not None:
+        from .intervals import china_vol, scaled_quantiles
+
+        vol = china_vol(panel.loc[:origin], cfg.get("group_ids", {}).get("china_external", []))
+        qs = scaled_quantiles(records, model_name, vol, float(vol.loc[:origin].iloc[-1]), cfg["forecast"]["interval_levels"])
+        q = qs if qs is not None else q
     iv = apply_intervals(f, q)
     df = pd.DataFrame({"week_start": horizon_weeks(origin, H), "horizon": np.arange(1, H + 1), "forecast": f})
     for c in iv.columns:
