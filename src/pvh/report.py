@@ -440,3 +440,43 @@ def plot_shock(tab: pd.DataFrame, highlight: str = "Достык (цель)"):
     ax.grid(axis="y", visible=False)
     fig.tight_layout()
     return fig
+
+
+def plot_idea_cloud(ledger: pd.DataFrame, highlights: pd.DataFrame | None = None, lim=((-0.45, 0.6), (-0.8, 0.5))):
+    """Облако идей фабрики: выигрыш к naive на 2017–23 (x) и на 2024–26 (y); слева внизу — лучше на обоих.
+    highlights: таблица scripts/regime_fork.py (колонки «к naive 2017–23», «к naive 2024–26», индекс — вариант)."""
+    fig, ax = plt.subplots(figsize=(8.2, 5.6))
+    for pl, color, name in ((False, MODEL, "идеи фабрики"), (True, ALT, "плацебо (шум, сдвиг по времени)")):
+        d = ledger[ledger["плацебо"] == pl]
+        d = d[d["к naive: dev"].between(*lim[0]) & d["к naive: conf"].between(*lim[1])]
+        ax.scatter(d["к naive: dev"], d["к naive: conf"], s=5, color=color, alpha=0.18, linewidths=0,
+                   label=f"{name}: {int((ledger['плацебо'] == pl).sum())}", rasterized=True)
+    ax.axhline(0, color=MUTED, linewidth=1)
+    ax.axvline(0, color=MUTED, linewidth=1)
+    if highlights is not None:
+        named = {"сдача (horizon_blend)": "сдача", "big_gaps": "big_gaps", "pressure_plus": "pressure_plus"}
+        bold = highlights.drop(index=[k for k in named if k in highlights.index] + [k for k in ["naive"] if k in highlights.index])
+        ax.scatter(bold["к naive 2017–23"], bold["к naive 2024–26"], s=55, color=SURFACE, edgecolor=INK_2, linewidth=2, zorder=4)
+        if len(bold):
+            cx, cy = bold["к naive 2017–23"].mean(), bold["к naive 2024–26"].min()
+            ax.annotate("смелые варианты: сильнее реагируют на разрыв с Китаем —\nлучше на 2024–26, хуже на 2017–23",
+                        (cx, cy), xytext=(cx - 0.05, cy - 0.17), fontsize=8.5, color=INK_2,
+                        arrowprops=dict(arrowstyle="-", color=INK_2, linewidth=1))
+        for key, short in named.items():
+            if key not in highlights.index:
+                continue
+            x, y = highlights.loc[key, ["к naive 2017–23", "к naive 2024–26"]]
+            main = short == "сдача"
+            ax.scatter([x], [y], s=95 if main else 60, color=INK if main else SURFACE, edgecolor=INK, linewidth=2, zorder=5)
+            ax.annotate(short, (x, y), xytext=(-8, 8) if main else (8, 4), textcoords="offset points", ha="right" if main else "left",
+                        fontsize=9, color=INK, fontweight="bold" if main else "normal", zorder=6)
+    ax.set_xlim(*lim[0])
+    ax.set_ylim(*lim[1])
+    ax.set_xlabel("выигрыш к naive на 2017–23, п.п. sMAPE (левее — лучше)")
+    ax.set_ylabel("выигрыш к naive на 2024–26, п.п. (ниже — лучше)")
+    ax.set_title("13 тыс. идей фабрики: сдача — в углу «лучше на обоих периодах»", loc="left")
+    leg = ax.legend(loc="upper left", fontsize=8.5, markerscale=3)
+    for h in leg.legend_handles:
+        h.set_alpha(0.8)
+    fig.tight_layout()
+    return fig
