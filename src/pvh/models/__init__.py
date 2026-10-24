@@ -74,7 +74,7 @@ _FACTORIES = {
     "switch": _switch,
 }
 
-AVAILABLE = sorted([*_FACTORIES, "driver_ridge"])  # + варианты из models.driver_variants
+AVAILABLE = sorted([*_FACTORIES, "driver_ridge"])  # + варианты из models.driver_variants и models.chronos
 
 
 def _driver_factories(cfg: dict) -> dict:
@@ -85,8 +85,21 @@ def _driver_factories(cfg: dict) -> dict:
     return out
 
 
+def _chronos(params: dict):
+    def make(cfg):
+        from .foundation import Chronos2   # torch/chronos — опциональные (requirements-nn.txt)
+
+        return Chronos2(**params)
+    return make
+
+
+def _chronos_factories(cfg: dict) -> dict:
+    """Варианты Chronos-2 из models.chronos: имя → набор рядов в контексте."""
+    return {name: _chronos(p or {}) for name, p in (cfg.get("models", {}).get("chronos") or {}).items()}
+
+
 def build_model(name: str, cfg: dict) -> Forecaster:
-    factories = {**_FACTORIES, **_driver_factories(cfg)}
+    factories = {**_FACTORIES, **_driver_factories(cfg), **_chronos_factories(cfg)}
     if name not in factories:
         raise KeyError(f"Нет модели '{name}'. Есть: {', '.join(sorted(factories))}")
     model = factories[name](cfg)

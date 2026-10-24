@@ -25,6 +25,9 @@ models:
   futures_main: data/external/dce_pvc_main.csv      # V0 — непрерывный главный контракт (с 2009)
   # Внешние ряды попадают в панель колонками: DCE_V (закрытие V0), DCE_V_OI (открытый интерес V0),
   # DCE_V_TS13 (наклон кривой на 13 недель — только если скачана кривая futures_curve).
+  external: data/external/external_long.csv         # валюты, энергия, фьючерсы Китая, макро — run.py fetch-external
+  # Колонки X_<имя> (список и источники — SPECS в src/pvh/external/markets.py); значение недели — последнее,
+  # опубликованное к её концу (макро — по дате релиза).
 
   # naive + сжатая поправка от драйверов (src/pvh/models/drivers.py) — модель driver_ridge
   driver_model:
@@ -46,6 +49,13 @@ models:
     drv_nj: {drivers: [S024]}
     drv_ts: {drivers: [], levels: [DCE_V_TS13]}
     drv_dce_ts: {drivers: [DCE_V], levels: [DCE_V_TS13]}
+
+  # Chronos-2 без дообучения (src/pvh/models/foundation.py; нужен requirements-nn.txt). Разбор — 05_chronos.ipynb.
+  # Не входит в backtest.models: zero-shot naive не обгоняет (лучший вариант — DCE + открытый интерес — 5.80
+  # против naive 5.79 и driver_ridge 5.66). Запуск: python run.py backtest --models naive,driver_ridge,chronos2
+  chronos:
+    chronos2: {covariates: [DCE_V, DCE_V_OI]}
+    chronos2_uni: {covariates: []}
 
 ensemble:
   members: [naive, holt_damped, theta, lgbm_direct]

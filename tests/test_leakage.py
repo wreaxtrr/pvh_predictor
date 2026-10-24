@@ -35,3 +35,18 @@ def test_future_does_not_change_forecast(panel, cfg, model):
     b = run_backtest(spoiled, "S019", [model], cfg, [ORIGIN], 52, verbose=False)
     np.testing.assert_allclose(a["forecast"], b["forecast"])
     assert np.isfinite(a["forecast"]).all()
+
+
+def test_chronos_future_does_not_change_forecast(panel, cfg):
+    """То же для Chronos-2 (опциональная модель: без torch/chronos тест пропускается)."""
+    pytest.importorskip("chronos")
+    cfg["models"]["chronos"] = {"chronos2": {"covariates": ["S010"]}}
+    rng = np.random.default_rng(0)
+    spoiled = panel.copy()
+    future = spoiled.index > ORIGIN
+    spoiled.loc[future] = spoiled.loc[future] * rng.uniform(0.5, 2.0, size=spoiled.loc[future].shape)
+
+    a = run_backtest(panel, "S019", ["chronos2"], cfg, [ORIGIN], 52, verbose=False)
+    b = run_backtest(spoiled, "S019", ["chronos2"], cfg, [ORIGIN], 52, verbose=False)
+    np.testing.assert_allclose(a["forecast"], b["forecast"], rtol=1e-6)
+    assert np.isfinite(a["forecast"]).all()

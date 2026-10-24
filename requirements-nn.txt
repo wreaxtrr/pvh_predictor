@@ -1,0 +1,8 @@
+# Опционально — предобученная нейросеть Chronos-2 (модели chronos2*, ноутбук 05_chronos.ipynb).
+# Без этих пакетов всё остальное работает: бэктест пропускает модели chronos2* с предупреждением.
+# Сначала torch под CPU (иначе pip потянет сборку с CUDA на несколько ГБ):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements-nn.txt
+# Веса (~0.5 ГБ) скачаются с Hugging Face при первом запуске: amazon/chronos-2.
+torch>=2.5
+chronos-forecasting>=2.0

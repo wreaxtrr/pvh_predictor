@@ -190,6 +190,20 @@ def cmd_fetch_futures(cfg, args):
         print("Дальше — бэктест с наклоном кривой: SKIP_FETCH=1 bash scripts/futures_curve.sh")
 
 
+def cmd_fetch_external(cfg, args):
+    from .external.markets import GROUPS, SPECS, fetch_external
+
+    groups = [g.strip() for g in args.only.split(",")] if args.only else None
+    unknown = set(groups or []) - set(GROUPS)
+    if unknown:
+        sys.exit(f"Неизвестные группы: {', '.join(sorted(unknown))}. Есть: {', '.join(GROUPS)}")
+    path = resolve(cfg["models"]["external"])
+    n = sum(1 for s in SPECS if not groups or s.source in groups)
+    print(f"Внешние ряды: {n} шт. ({', '.join(groups or GROUPS)}), с {args.start} -> {path}", flush=True)
+    df = fetch_external(path, groups, args.start)
+    print(f"Готово: {df['series'].nunique()} рядов в файле. В панели — колонки X_<имя>.")
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):  # Git Bash / VS Code на Windows иначе получают cp1251
         if hasattr(stream, "reconfigure"):
@@ -224,6 +238,10 @@ def main(argv=None):
     ff.add_argument("--last-year", type=int, default=2027)
     ff.add_argument("--skip-main", action="store_true", help="не перекачивать главный контракт V0")
     ff.add_argument("--skip-curve", action="store_true", help="только главный контракт V0")
+    fe = sub.add_parser("fetch-external", parents=[common],
+                        help="скачать валюты, энергию, фьючерсы Китая и макро (ЦБ РФ, akshare)")
+    fe.add_argument("--only", help="группы источников через запятую: cbr,sina,sina_foreign,jin10,eastmoney,eastmoney_d,nbs,ppi")
+    fe.add_argument("--start", default="2010-01-01", help="с какой даты хранить ряды")
 
     args = p.parse_args(argv)
     cfg = load_config(args.config)
@@ -241,6 +259,7 @@ def main(argv=None):
     handlers = {
         "demo-data": cmd_demo_data, "catalog": cmd_catalog, "backtest": cmd_backtest, "holdout": cmd_holdout,
         "forecast": cmd_forecast, "leadlag": cmd_leadlag, "fetch-futures": cmd_fetch_futures,
+        "fetch-external": cmd_fetch_external,
     }
     try:
         handlers[args.cmd](cfg, args)
