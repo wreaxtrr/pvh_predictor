@@ -386,7 +386,7 @@ def lead_lag_network(panel: pd.DataFrame, nodes: dict[str, str], since="2019-01-
     return t[keep].sort_values("t", ascending=False).round(3).reset_index(drop=True)
 
 
-def plot_horizon_weights(anchor="naive", members=("big_gaps", "pressure_plus"), ramp_weeks=3, horizon=13):
+def plot_horizon_weights(anchor="week1_strong", members=("big_gaps", "pressure_plus"), ramp_weeks=3, horizon=13):
     """Из чего состоит прогноз на каждой неделе (схема horizon_blend)."""
     h = np.arange(1, horizon + 1)
     w = np.clip((h - 1) / ramp_weeks, 0, 1)

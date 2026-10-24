@@ -205,7 +205,7 @@ def external_weekly(ext: pd.DataFrame, weeks: pd.DatetimeIndex, agg: str = "last
     if ext.empty:
         return pd.DataFrame(index=weeks)
     df = ext.assign(week=week_start(ext["date"])).sort_values("date")
-    is_news = df["series"].str.startswith("news_")      # дневные счётчики новостей — среднее за неделю
+    is_news = df["series"].str.startswith(("news_", "wx_"))  # дневные новости и погода — среднее за неделю
     parts = [df[~is_news].groupby(["week", "series"])["value"].agg(agg).unstack("series")]
     if is_news.any():
         parts.append(df[is_news].groupby(["week", "series"])["value"].mean().unstack("series"))
@@ -308,3 +308,106 @@ def fetch_freight(cutoff, out: Path) -> pd.DataFrame:
     frames.append(pd.DataFrame({"date": pd.to_datetime(wci["date"]), "series": "frt_WCI",
                                 "value": pd.to_numeric(wci["wci"], errors="coerce")}))
     return _save(cut(pd.concat(frames, ignore_index=True), cutoff), out)
+
+
+def _parse_steo(path) -> pd.DataFrame | None:
+    """Brent из таблицы 2 выпуска STEO: месяц выпуска + прогноз по месяцам.
+
+    Дата доступности — 14-е число месяца выпуска: EIA публикует STEO между 6-м и 12-м числом
+    (в файле стоит дата завершения расчёта, а не публикации), поэтому берём заведомо поздний день.
+    """
+    dates = pd.read_excel(path, sheet_name="Dates", header=None, engine="openpyxl")
+    month = pd.to_datetime(str(dates.iloc[0, 3]).strip(), format="%B %Y", errors="coerce")
+    if pd.isna(month):
+        return None
+    pub = month + pd.Timedelta(days=13)
+    raw = pd.read_excel(path, sheet_name="2tab", header=None, engine="openpyxl")
+    years = raw.iloc[2, 2:].ffill()
+    months = raw.iloc[3, 2:]
+    row = raw[raw.iloc[:, 0].astype(str).str.strip() == "BREPUUS"]
+    if row.empty:
+        return None
+    vals = pd.to_numeric(row.iloc[0, 2:], errors="coerce")
+    idx = pd.to_datetime([f"{int(float(y))}-{mo}-01" for y, mo in zip(years, months)], format="%Y-%b-%d", errors="coerce")
+    return pd.DataFrame({"pub_date": pub, "month": idx, "brent": vals.to_numpy()}).dropna()
+
+
+def fetch_steo(cutoff, out: Path, start="2016-01-01") -> pd.DataFrame:
+    """Архив EIA STEO: прогноз Brent каждого выпуска (экспертный прогноз, известный на дату публикации).
+    Файл в формате date, series, value: на дату публикации — ожидаемое лог-изменение Brent через 1, 3 и 6 месяцев
+    относительно месяца публикации (по этому же выпуску)."""
+    import tempfile
+
+    frames = []
+    for m in pd.date_range(start, cutoff, freq="MS"):
+        url = f"https://www.eia.gov/outlooks/steo/archives/{m.strftime('%b').lower()}{m.strftime('%y')}_base.xlsx"
+        try:
+            r = requests.get(url, timeout=60)
+            if r.status_code != 200:
+                continue
+            with tempfile.NamedTemporaryFile(suffix=".xlsx") as f:
+                f.write(r.content)
+                f.flush()
+                s = _parse_steo(f.name)
+        except Exception as e:
+            warnings.warn(f"STEO {m:%Y-%m}: {e}")
+            continue
+        if s is None or s["pub_date"].iloc[0] > pd.Timestamp(cutoff):
+            continue
+        pub = s["pub_date"].iloc[0]
+        b = s.set_index("month")["brent"]
+        base = b.get(pd.Timestamp(m))
+        for k in (1, 3, 6):
+            fut = b.get(pd.Timestamp(m) + pd.DateOffset(months=k))
+            if base and fut:
+                frames.append({"date": pub, "series": f"steo_brent_chg{k}m", "value": float(np.log(fut / base))})
+        if base:
+            frames.append({"date": pub, "series": "steo_brent_now", "value": float(base)})
+        time.sleep(0.3)
+    return _save(cut(pd.DataFrame(frames), cutoff), out)
+
+
+WEATHER_POINTS = {"almaty": (43.25, 76.95), "alashankou": (45.17, 82.55), "urumqi": (43.83, 87.62)}
+
+
+def fetch_weather(cutoff, out: Path, start="2014-01-01") -> pd.DataFrame:
+    """Погода (Open-Meteo, архив наблюдений): средняя температура и осадки по дням."""
+    frames = []
+    for name, (lat, lon) in WEATHER_POINTS.items():
+        url = ("https://archive-api.open-meteo.com/v1/archive?"
+               f"latitude={lat}&longitude={lon}&start_date={pd.Timestamp(start).date()}&end_date={pd.Timestamp(cutoff).date()}"
+               "&daily=temperature_2m_mean,precipitation_sum&timezone=UTC")
+        js = _retry(lambda: requests.get(url, timeout=120).json(), retries=4, pause=20)["daily"]
+        frames.append(pd.DataFrame({"date": js["time"], "series": f"wx_{name}_temp", "value": js["temperature_2m_mean"]}))
+        frames.append(pd.DataFrame({"date": js["time"], "series": f"wx_{name}_precip", "value": js["precipitation_sum"]}))
+        time.sleep(5)
+    return _save(cut(pd.concat(frames, ignore_index=True), cutoff), out)
+
+
+# Мировой фон (FRED): рыночные ряды доступны в тот же день; расчётные индексы ФРС — со сдвигом на неделю.
+FRED_WORLD = {"VIXCLS": 0, "DGS10": 0, "T10Y2Y": 0, "DHHNGSP": 0, "DTWEXBGS": 7}
+ONI_SEASONS = {"DJF": 2, "JFM": 3, "FMA": 4, "MAM": 5, "AMJ": 6, "MJJ": 7, "JJA": 8, "JAS": 9, "ASO": 10, "SON": 11,
+               "OND": 12, "NDJ": 1}
+
+
+def fetch_world(cutoff, out: Path, start="2010-01-01") -> pd.DataFrame:
+    """VIX, доходности США, газ Henry Hub, индекс доллара (FRED) и Эль-Ниньо (ONI, NOAA CPC).
+    ONI — скользящее среднее за 3 месяца: значение сезона известно после его последнего месяца, берём +1 мес. 10 дн."""
+    frames = []
+    for sid, lag in FRED_WORLD.items():
+        df = _retry(lambda: _fred(sid), retries=3, pause=10)
+        df["date"] = pd.to_datetime(df["date"]) + pd.Timedelta(days=lag)
+        frames.append(df[df["date"] >= start].assign(series=f"w_{sid}"))
+    txt = _retry(lambda: requests.get("https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt", timeout=60).text,
+                 retries=3, pause=10)
+    rows = []
+    for line in txt.splitlines()[1:]:
+        p = line.split()
+        if len(p) >= 4 and p[0] in ONI_SEASONS:
+            yr, last_m = int(p[1]), ONI_SEASONS[p[0]]
+            if p[0] == "NDJ":
+                yr += 1
+            rows.append({"date": pd.Timestamp(yr, last_m, 1) + pd.DateOffset(months=1, days=10),
+                         "series": "w_ONI", "value": float(p[3])})
+    frames.append(pd.DataFrame(rows))
+    return _save(cut(pd.concat(frames, ignore_index=True)[["date", "series", "value"]], cutoff), out)

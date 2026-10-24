@@ -161,12 +161,38 @@ def cmd_fetch_external(cfg, args):
         "news": lambda: src.fetch_news_gdelt(cutoff, d / "news_gdelt.csv"),
         "extra": lambda: src.fetch_extra(cutoff, d / "extra.csv"),
         "freight": lambda: src.fetch_freight(cutoff, d / "freight.csv"),
+        "steo": lambda: src.fetch_steo(cutoff, d / "steo.csv"),
+        "weather": lambda: src.fetch_weather(cutoff, d / "weather.csv"),
+        "world": lambda: src.fetch_world(cutoff, d / "world.csv"),
     }
     for name in (args.only.split(",") if args.only else steps):
         t0 = time.time()
         df = steps[name]()
         print(f"  {name}: {len(df)} строк, {df['series'].nunique()} рядов, до {df['date'].max().date()} "
               f"({time.time() - t0:.0f} c)", flush=True)
+
+
+def cmd_alerts(cfg, args):
+    """Сигналы для закупщика: что происходит сейчас и как такие сигналы срабатывали раньше."""
+    from .alerts import compute_signals, current_alerts, evaluate
+
+    long, panel = load_data(cfg, args.synthetic)
+    hist = history_until(panel, cfg["origin"])
+    T = cfg["target"]
+    sig = compute_signals(hist, T, cfg["group_ids"])
+    out = output_dir(cfg, args.synthetic)
+    ev = evaluate(hist, T, sig)
+    ev.to_csv(out / "alerts_history.csv", index=False)
+    now = current_alerts(sig, hist[T].last_valid_index())
+    (out / "submission").mkdir(exist_ok=True)
+    now.to_csv(out / "submission" / "alerts_now.csv", index=False)
+    pd.set_option("display.width", 200)
+    cols = ["сигнал", "период", "эпизодов"] + [c for c in ev.columns if c.startswith("угадал за") and any(f" {k} " in c for k in (1, 4, 13))]
+    print("Как сигналы срабатывали раньше (доля эпизодов, где цена пошла в сторону сигнала):")
+    print(ev[cols].round(1).to_string(index=False))
+    print("\nСигналы на дату отсечки:")
+    print(now.round(2).to_string(index=False))
+    print(f"-> {out / 'alerts_history.csv'}\n-> {out / 'submission' / 'alerts_now.csv'}")
 
 
 def main(argv=None):
@@ -202,8 +228,9 @@ def main(argv=None):
     ra.add_argument("--step", type=int)
     ra.add_argument("--first-origin")
     ra.add_argument("--model")
+    sub.add_parser("alerts", parents=[common], help="сигналы для закупщика: сейчас и точность на истории")
     fe = sub.add_parser("fetch-external", parents=[common], help="скачать внешние ряды (Sina, 100ppi, FRED, ЦБ) до отсечки")
-    fe.add_argument("--only", help="futures,macro,spot,positions,news,extra,freight")
+    fe.add_argument("--only", help="futures,macro,spot,positions,news,extra,freight,steo,weather,world")
 
     args = p.parse_args(argv)
     cfg = load_config(args.config)
@@ -217,7 +244,7 @@ def main(argv=None):
     handlers = {
         "demo-data": cmd_demo_data, "catalog": cmd_catalog, "backtest": cmd_backtest, "holdout": cmd_holdout,
         "forecast": cmd_forecast, "leadlag": cmd_leadlag, "fetch-futures": cmd_fetch_futures,
-        "fetch-external": cmd_fetch_external, "run-all": cmd_run_all,
+        "fetch-external": cmd_fetch_external, "run-all": cmd_run_all, "alerts": cmd_alerts,
     }
     try:
         handlers[args.cmd](cfg, args)

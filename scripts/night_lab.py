@@ -20,12 +20,11 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from joblib import Parallel, delayed  # noqa: E402
 
-from pvh import ideas as I  # noqa: E402
 from pvh.autolab import DirectEngine, causality_check, smape_matrix  # noqa: E402
 from pvh.backtest import make_origins  # noqa: E402
 from pvh.config import load_config, resolve  # noqa: E402
 from pvh.data import history_until  # noqa: E402
-from pvh.models import direct as D  # noqa: E402
+from pvh.night_groups import batch1_groups  # noqa: E402
 from pvh.pipeline import load_data  # noqa: E402
 from pvh.report import REGIMES  # noqa: E402
 
@@ -36,82 +35,11 @@ T, H = cfg["target"], cfg["horizon"]
 hist = history_until(panel, cfg["origin"])
 bt = cfg["backtest"]
 origins = make_origins(hist, T, H, bt["first_origin"], bt["step_weeks"], bt["min_history_weeks"])
-g = cfg["group_ids"]
-ext, oil, costs, china_orgs, asia = g["china_external"], g["oil"], g["costs"], g["china"], g["asia"]
-pool = cfg["models"]["pool"]
 OUT = resolve(cfg["paths"]["outputs"]) / "night"
 OUT.mkdir(parents=True, exist_ok=True)
 
 
-def ret(cols, ks=(1, 4)):
-    return I.f_returns(cols, ks=ks)
-
-
-def big(cols, ks=(1, 4), k=2.0):
-    return D.f_big_moves(cols, k=k, ks=ks)
-
-
-def own(fn):
-    return fn
-
-
-def f_rw_gap(seed):
-    def f(panel, sid):
-        rng = np.random.default_rng(seed)
-        p2 = panel.copy()
-        p2["x_rw"] = np.exp(np.cumsum(rng.normal(0, 0.02, len(panel))))
-        return D.f_big_gaps(["x_rw"])(p2, sid)
-    return f
-
-
-def f_vol(panel, sid):
-    lp = D.log_price(panel, sid)
-    r = lp.diff()
-    return pd.DataFrame({"vol13": r.rolling(13, min_periods=8).std(), "vol52": r.rolling(52, min_periods=26).std()},
-                        index=panel.index)
-
-
-def f_dispersion(panel, sid):
-    cols = [c for c in pool if c in panel]
-    L = pd.concat([D.log_price(panel, c).diff(4) for c in cols], axis=1)
-    return pd.DataFrame({"pvc_disp4": L.std(axis=1), "pvc_up_share4": (L > 0).mean(axis=1)}, index=panel.index)
-
-
-GROUPS = {
-    # --- Китай и связи
-    "catch_up": D.f_catch_up(ext), "catch_up_asym": D.f_catch_up_asym(ext), "big_gaps": D.f_big_gaps(ext),
-    "big_gaps_k1": D.f_big_gaps(ext, k=1.0), "big_gaps_k2": D.f_big_gaps(ext, k=2.0),
-    "china_big": big(ext), "china_big15": big(ext, k=1.5), "china_smooth": D.f_smooth_catch_up(ext),
-    "spot_ret": ret(["x_spot_V_usd"], (1, 2, 4)), "fut_ret": ret(["x_fut_V0_usd"], (1, 2, 4)),
-    "far_catch_up": D.f_catch_up(["x_fut_far_usd"]), "basis": I.f_level_z(["x_spot_V_basis_rate"]),
-    "china_orgs": D.f_catch_up(china_orgs), "asia": D.f_catch_up(asia), "china_cny": D.f_catch_up(["x_spot_V_spot"]),
-    "spot_big": big(["x_spot_V_usd"]), "fut_big": big(["x_fut_V0_usd"]),
-    # --- выше по цепочке
-    **{f"up_{s}": ret([f"x_fut_{s}0_close"]) for s in ["PP", "L", "MA", "JM", "J", "SH", "SA", "FG", "RB", "SC", "CU"]},
-    **{f"upbig_{s}": big([f"x_fut_{s}0_close"]) for s in ["PP", "L", "MA", "JM", "J", "SH", "SC"]},
-    "spot_pp_ratio": I.f_ratio("x_spot_V_spot", "x_spot_PP_spot"), "spot_l_ratio": I.f_ratio("x_spot_V_spot", "x_spot_L_spot"),
-    # --- сырьё и нефть
-    "brent_ret": ret(oil, (1, 4, 13)), "brent_big": big(oil, ks=(4,)), "naphtha_ret": ret(costs[:1], (1, 4, 13)),
-    "naphtha_big": big(costs[:1], ks=(4,)), "ethylene_ret": ret(costs[1:2], (1, 4, 13)), "ethylene_big": big(costs[1:2], ks=(4,)),
-    "cost_spread": D.f_cost(costs), "cost_shock": D.f_big_moves(costs, ks=(4,)),
-    # --- валюты, позиции, новости
-    "fx_cny": ret(["x_fx_DEXCHUS"]), "fx_kzt": ret(["x_fx_USDKZT"]), "fx_rub": ret(["x_fx_USDRUB"]),
-    "fx_big": big(["x_fx_USDKZT", "x_fx_USDRUB", "x_fx_DEXCHUS"]),
-    "positions": I.f_level_z(["x_pos_V_top20_net_share"], chg=1),
-    **{f"news_{n}": D.f_news([n]) for n in ["pvc", "chlor_alkali", "kz_china_rail", "china_power"]},
-    # --- свой ряд
-    "mom": D.f_momentum(4), "mom13": D.f_momentum(13), "rsi": D.f_rsi(14), "macd": D.f_macd(), "boll": D.f_bollinger(),
-    "breakout": D.f_breakout(20), "trend": D.f_trend(13), "levels": D.f_support_resistance(52, 4), "stale": I.f_stale(),
-    "shock": D.f_post_shock(), "mean_rev": D.f_mean_revert(), "long_rev": I.f_long_revert(156), "vol": f_vol,
-    "own_big": big([T]),
-    # --- календарь и мир ПВХ
-    "month": I.f_month(), "cny": I.f_cny(), "global_pvc": I.f_global_pvc(pool), "pvc_disp": f_dispersion,
-    # --- плацебо
-    **{f"placebo_noise{k}": I.f_noise(5000 + k) for k in range(20)},
-    "placebo_moon": I.f_moon(), "placebo_btc": ret(["x_fx_BTC"]), "placebo_gold": ret(["x_fut_AU0_close"]),
-    **{f"placebo_rwgap{k}": f_rw_gap(900 + k) for k in range(5)},
-    "placebo_gold_big": big(["x_fut_AU0_close"]),
-}
+GROUPS = batch1_groups(cfg, T)
 
 # ---- банк признаков с проверкой причинности
 cuts = [pd.Timestamp("2019-06-03"), pd.Timestamp("2022-09-05"), pd.Timestamp("2025-02-03")]

@@ -10,12 +10,16 @@
 
 | | sMAPE, % | к naive | лучше naive, % дат |
 |---|---|---|---|
-| **Сдача: `horizon_blend`** — разные модели на разных неделях: неделя 1 — naive, к 4-й плавно до пары `big_gaps` + `pressure_plus` | **5.67** | **−0.30** (t = −2.0) | 54 |
+| **Сдача: `horizon_blend`** — разные модели на разных неделях: неделя 1 — специалист `week1_strong`, к 4-й плавно до пары `big_gaps` + `pressure_plus` | **5.67** | **−0.30** (t = −2.0) | 54 |
 | `big_gaps` — реагирует только на крупные разрывы с Китаем | 5.71 | −0.26 | 51 |
 | `ens_inv` — ансамбль 20 кандидатов (запасной вариант: худшее окно мягче) | 5.75 | −0.22 | 56 |
 | `pressure_plus` — ступенчатая цена: вероятность и размер шага от давления Китая + находки | 5.79 | −0.18 | 49 |
 | `band_tar` — пороговая передача цены: коридор издержек, разная скорость вверх/вниз | 5.85 | −0.12 | 48 |
 | `naive` | 5.97 | 0 | — |
+
+Неделя 1 отдельно: `week1_strong` **1.48** против 1.51 у naive (лучше на 2017–23 и на 2024–26). Цена Достыка меняется
+примерно в половине недель, поэтому при абсолютной ошибке оптимально стоять на месте и сдвигаться, только если
+направление вероятнее 50%; классификатор по сильным сигналам сдвигается в 8% недель и угадывает направление в 70%.
 
 - **Стратегия**: шаговое правило по `pressure_plus` (выше P&L, ниже просадка при сопоставимой оценке по рубрике).
   Позиция «вне рынка» по рубрике жюри даёт минимум баллов, поэтому порога нет (`src/pvh/strategy_eval.py`).
@@ -25,7 +29,13 @@
   сильнее, чем у 95% плацебо»; все плацебо отсеялись. Прошли 3 независимые находки (и 2 их варианта) — все про то,
   что важны только **крупные** движения: сырья (`cost_shock`), Китая (`catch_up_china_big`) и нефти
   (`catch_up_china_oil_big`). С ними ансамбль лучше и на 2017–23, и на 2024–26.
-- Честно: выигрыш у naive пока на грани значимости (t ≈ −1.7) — рынок близок к случайному блужданию.
+- **Ночной массовый перебор** (`src/pvh/autolab.py`, `scripts/night_lab*.py`, `scripts/night_ens.py`): ~1200 прогонов
+  (~300 плацебо) и ансамбли из 929 кандидатов, отбор по 2017–23, подтверждение на 2024–26. Сдачу не обогнало ничто:
+  чем сильнее отбор подгоняет 2017–23, тем хуже 2024–26 — сдача на устойчивом оптимуме. Итог ночи — `docs/NIGHT_REPORT.md`.
+- **Сигналы для закупщика** (`python run.py alerts`): крупные движения Китая и фьючерса DCE, разрыв Достык–Китай, шоки
+  нефти и сырья — сейчас и как часто после них цена шла в указанную сторону (например, резкое движение Китая за неделю:
+  через 4 недели в ту же сторону в 92% эпизодов 2017–23 и 75% — 2024–26). На дату отсечки горят два сигнала «вниз».
+- Честно: выигрыш у naive на грани значимости (t ≈ −2.0) — рынок близок к случайному блужданию.
 
 ## Запуск с нуля (так модель обучает жюри)
 
@@ -55,11 +65,13 @@ pytest                             # в т.ч. тесты на утечку бу
 | `python run.py backtest [--models a,b] [--step 4]` | rolling-origin бэктест + ансамбли + лидерборд + интервалы | `outputs/backtest_*.csv` |
 | `python run.py forecast [--model ens_inv]` | боевой прогноз + файлы для сдачи | `outputs/submission/forecast.csv`, `strategy.csv` |
 | `python run.py leadlag` | какие ряды опережают цель | `outputs/leadlag.csv` |
+| `python run.py alerts` | сигналы для закупщика: сейчас и точность на истории | `outputs/submission/alerts_now.csv`, `outputs/alerts_history.csv` |
 | `python run.py fetch-external [--only spot,news]` | внешние ряды до отсечки | `data/external/*.csv` |
 | `python run.py fetch-futures` | все контракты ПВХ на DCE (кривая на каждую дату) | `data/external/dce_pvc_futures.csv` |
 | `python scripts/make_final_notebook.py` | **итоговый ноутбук под защиту** | `notebooks/final.ipynb` (в репозитории) |
 | `python scripts/make_model_notebook.py` | подробное сравнение всех моделей | `notebooks/models_comparison.ipynb` |
-| `python scripts/idea_lab_run.py`, `ensemble_lab.py`, `variant_lab.py` | лаборатория идей | `docs/IDEAS_LOG.md` |
+| `python scripts/idea_lab_run.py`, `ensemble_lab.py`, `variant_lab.py`, `week1_lab*.py` | лаборатория идей | `docs/IDEAS_LOG.md` |
+| `python scripts/night_lab.py`, `night_lab2.py`, `night_ens.py` | ночной массовый перебор идей и ансамблей | `outputs/night*/` |
 | `streamlit run app/dashboard.py` | дашборд | — |
 
 Общие флаги: `--synthetic` (синтетика, пишется в `outputs/synthetic/`), `--target`, `--origin`, `--config`.
@@ -80,7 +92,12 @@ pytest                             # в т.ч. тесты на утечку бу
 | `positions_V.csv` | топ-20 брокеров по фьючерсу ПВХ: длинные/короткие позиции | Sina Finance |
 | `dce_pvc_futures.csv` | все контракты ПВХ V15xx..V27xx — фьючерсная кривая на каждую дату | Sina Finance |
 | `macro.csv` | USD/CNY (FRED), USD/RUB и USD/KZT (ЦБ РФ), PPI США по пластмассам (FRED, со сдвигом на дату публикации) | FRED, cbr.ru |
-| `news_gdelt.csv` | объём и тон новостей по 7 нишам | GDELT DOC 2.0 |
+| `news_gdelt.csv` | объём и тон новостей по 4 нишам (ПВХ, хлор-щелочь, ж/д Казахстан–Китай, энергоограничения) | GDELT DOC 2.0 |
+| `extra.csv` | медь и золото (INE/SHFE), нефть SC, биткоин (плацебо) | Sina Finance, FRED |
+| `freight.csv` | Baltic Dry Index, Drewry WCI (контейнеры) | akshare |
+| `steo.csv` | прогноз Brent из каждого выпуска EIA STEO (дата доступности — 14-е число месяца выпуска) | eia.gov |
+| `weather.csv` | температура и осадки: Алматы, Алашанькоу, Урумчи | Open-Meteo (архив наблюдений) |
+| `world.csv` | VIX, доходности США, газ Henry Hub, индекс доллара (+7 дней), Эль-Ниньо ONI (+1 мес. 10 дн.) | FRED, NOAA CPC |
 
 ## Модели
 
@@ -98,6 +115,7 @@ pytest                             # в т.ч. тесты на утечку бу
 | структурные | `pressure`, `pressure_fut`, `pressure_med`, `pressure_fut_med`, `catch_up_asym`, `analogs` |
 | лаборатория идей | `cost_shock`, `catch_up_china_big`, `catch_up_china_oil_big`, `big_gaps`, `catch_up_smooth`, `pressure_plus` |
 | ансамбли | `ens_equal`, `ens_topk`, `ens_inv`, `ens_regime` — веса по группам горизонтов 1–2 / 3–6 / 7–13 |
+| разные модели на разных неделях | `week1_strong` (неделя 1), `horizon_blend` (сдача), `horizon_blend_naive`, `blend_gaps_pressure`, `band_tar` |
 
 Индикаторы, тех. анализ, драйверы и шоки устроены одинаково (`src/pvh/models/direct.py`): признак на дату t →
 лог-изменение цены через h недель, Ridge на каждый горизонт, обучение только на строках с t + h ≤ отсечки.
@@ -139,6 +157,8 @@ src/pvh/
   backtest.py          rolling origin (параллельно), метрики, лидерборд
   external/            загрузчики внешних рядов и фьючерсная кривая
   report.py            графики и таблицы для ноутбука и презентации
+  alerts.py            сигналы для закупщика
+  autolab.py, night_groups.py   быстрый движок и группы признаков для ночного перебора
 scripts/make_model_notebook.py
 notebooks/models_comparison.ipynb
 app/dashboard.py       Streamlit-дашборд
