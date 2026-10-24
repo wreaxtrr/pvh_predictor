@@ -23,6 +23,13 @@ def data_file(cfg: dict, synthetic: bool) -> Path:
     return resolve(cfg["paths"]["synthetic_csv" if synthetic else "long_csv"])
 
 
+def has_real_data(cfg: dict) -> bool:
+    """Есть ли данные оргов: CSV или исходный .xlsb (как ищет read_long)."""
+    import glob
+
+    return data_file(cfg, False).exists() or bool(glob.glob(str(resolve(cfg["paths"]["xlsb_glob"]))))
+
+
 def load_data(cfg: dict, synthetic: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     if synthetic:
         path = data_file(cfg, True)

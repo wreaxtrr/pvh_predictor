@@ -19,7 +19,7 @@ from pvh.intervals import apply_intervals, random_walk_quantiles  # noqa: E402
 from pvh.leadlag import lead_lag_table  # noqa: E402
 from pvh.metrics import pnl_report, smape, smape_at  # noqa: E402
 from pvh.models import AVAILABLE, Context, build_model  # noqa: E402
-from pvh.pipeline import data_file, load_data, output_dir  # noqa: E402
+from pvh.pipeline import has_real_data, load_data, output_dir  # noqa: E402
 from pvh.scenarios import apply_scenario, driver_elasticity  # noqa: E402
 from pvh.strategy import positions_from_forecast  # noqa: E402
 
@@ -55,7 +55,7 @@ def get_leadlag(synthetic: bool, target: str, origin: pd.Timestamp):
 
 # ---------- боковая панель ----------
 st.sidebar.title("Прогноз цены ПВХ")
-has_real = data_file(cfg, False).exists()
+has_real = has_real_data(cfg)
 synthetic = st.sidebar.toggle("Синтетические данные", value=not has_real, disabled=not has_real,
                               help=None if has_real else "Настоящих данных ещё нет в data/")
 panel, catalog = get_data(synthetic)
@@ -70,7 +70,8 @@ default_origin = cfg["origin"] if cfg["origin"] in weeks else weeks[-1]
 origin = st.sidebar.select_slider("Дата отсечки", options=weeks, value=default_origin,
                                   format_func=lambda d: d.strftime("%Y-%m-%d"))
 
-models = st.sidebar.multiselect("Модели", AVAILABLE, default=["naive", "holt", "holt_damped", "ensemble"])
+default_models = [m for m in ["naive", "big_gaps", "pressure_plus", cfg["forecast"]["model"]] if m in AVAILABLE]
+models = st.sidebar.multiselect("Модели", AVAILABLE, default=default_models)
 if not models:
     st.stop()
 main_model = st.sidebar.selectbox("Основная модель (интервал, стратегия)", models, index=len(models) - 1)
@@ -92,7 +93,7 @@ qpath = output_dir(cfg, synthetic) / f"intervals_{main_model}.csv"
 qtable = pd.read_csv(qpath, index_col="h") if qpath.exists() else random_walk_quantiles(hist[target].dropna(), H)
 main_f = fc.get(main_model)
 
-tab_fc, tab_bt, tab_ll, tab_data = st.tabs(["Прогноз", "Бэктест", "Связи рядов", "Данные"])
+tab_fc, tab_sig, tab_bt, tab_ll, tab_data = st.tabs(["Прогноз", "Сигналы и сценарии", "Бэктест", "Связи рядов", "Данные"])
 
 with tab_fc:
     st.subheader(f"{target} · {names.get(target, '')}")
@@ -136,6 +137,41 @@ with tab_fc:
         pf.update_layout(height=200, margin=dict(t=30), title=f"Позиции стратегии ({main_model}): +1 покупаем, −1 продаём",
                          yaxis=dict(tickvals=[-1, 0, 1]))
         st.plotly_chart(pf, width="stretch")
+
+@st.cache_data(show_spinner="Считаю сигналы…")
+def get_signals(synthetic: bool, target: str, origin: pd.Timestamp):
+    from pvh.alerts import compute_signals, current_alerts, evaluate
+    panel, _ = get_data(synthetic)
+    h = history_until(panel, origin)
+    sig = compute_signals(h, target, cfg["group_ids"])
+    return current_alerts(sig, h[target].last_valid_index()), evaluate(h, target, sig)
+
+
+@st.cache_data(show_spinner="Пересчитываю прогноз по сценарию…")
+def get_scenario(synthetic: bool, origin: pd.Timestamp, china: float, oil: float, costs: float):
+    from pvh.scenario import scenario_table
+    panel, _ = get_data(synthetic)
+    c = dict(cfg, origin=origin)
+    shocks = {k: v for k, v in (("china", china), ("oil", oil), ("costs", costs)) if v}
+    return scenario_table(panel, c, cfg["forecast"]["model"], {"базовый": {}, "сценарий": shocks}).set_index("сценарий")
+
+
+with tab_sig:
+    if target != cfg["target"] or synthetic:
+        st.info("Сигналы и сценарии настроены на целевой ряд из конфига и настоящие данные.")
+    else:
+        now, hist_ev = get_signals(synthetic, target, origin)
+        st.markdown(f"**Сигналы на неделю {now['неделя'].iloc[0]}** — крупные события рынка (порог в σ за прошлый год)")
+        st.dataframe(now.drop(columns="неделя").round(2), hide_index=True, width="stretch")
+        st.markdown("**Как такие сигналы срабатывали раньше** — доля эпизодов, где цена Достыка пошла в сторону сигнала")
+        cols = ["сигнал", "период", "эпизодов"] + [c for c in hist_ev.columns if c.startswith("угадал за")]
+        st.dataframe(hist_ev[cols].round(0), hide_index=True, width="stretch")
+        st.markdown("**Что если** — сдвиг рынка на неделе отсечки; модель сдачи пересчитывает прогноз по тем же правилам")
+        c1, c2, c3 = st.columns(3)
+        china = c1.slider("Китай за неделю, %", -15, 15, 0)
+        oil = c2.slider("Нефть, %", -40, 40, 0, step=5)
+        costs = c3.slider("Нафта и этилен, %", -40, 40, 0, step=5)
+        st.dataframe(get_scenario(synthetic, origin, china, oil, costs).round(2), width="stretch")
 
 with tab_bt:
     out = output_dir(cfg, synthetic)
