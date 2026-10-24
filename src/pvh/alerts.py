@@ -85,3 +85,16 @@ def current_alerts(sig: pd.DataFrame, when) -> pd.DataFrame:
     out["статус"] = np.where(out["направление"] > 0, "толкает вверх", np.where(out["направление"] < 0, "толкает вниз", "спокойно"))
     out.insert(0, "неделя", sig.loc[:when].index[-1].date())
     return out
+
+
+def calendar_note(panel: pd.DataFrame, target: str, week) -> dict:
+    """Неделя месяца для недели week и как часто в такие недели цена росла/падала (по истории до week).
+    Повышения на Достыке сосредоточены в 1-й неделе месяца — похоже на пересмотр прайс-листов."""
+    lp = log_price(panel, target)
+    r = lp.diff().loc[: pd.Timestamp(week) - pd.Timedelta(days=1)].dropna()
+    wom = (r.index.day - 1) // 7 + 1
+    k = (pd.Timestamp(week).day - 1) // 7 + 1
+    m = wom == k
+    return {"неделя": pd.Timestamp(week).date(), "неделя месяца": int(k),
+            "рост в такие недели, %": 100 * float((r[m] > 1e-3).mean()), "снижение в такие недели, %": 100 * float((r[m] < -1e-3).mean()),
+            "рост в среднем, %": 100 * float((r > 1e-3).mean()), "снижение в среднем, %": 100 * float((r < -1e-3).mean())}

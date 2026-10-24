@@ -174,7 +174,7 @@ def cmd_fetch_external(cfg, args):
 
 def cmd_alerts(cfg, args):
     """Сигналы для закупщика: что происходит сейчас и как такие сигналы срабатывали раньше."""
-    from .alerts import compute_signals, current_alerts, evaluate
+    from .alerts import calendar_note, compute_signals, current_alerts, evaluate
 
     long, panel = load_data(cfg, args.synthetic)
     hist = history_until(panel, cfg["origin"])
@@ -192,6 +192,10 @@ def cmd_alerts(cfg, args):
     print(ev[cols].round(1).to_string(index=False))
     print("\nСигналы на дату отсечки:")
     print(now.round(2).to_string(index=False))
+    cal = calendar_note(hist, T, pd.Timestamp(cfg["origin"]) + pd.Timedelta(weeks=1))
+    print(f"\nКалендарь: неделя {cal['неделя']} — {cal['неделя месяца']}-я неделя месяца; в такие недели цена росла в "
+          f"{cal['рост в такие недели, %']:.0f}% случаев и снижалась в {cal['снижение в такие недели, %']:.0f}% "
+          f"(в среднем {cal['рост в среднем, %']:.0f}% и {cal['снижение в среднем, %']:.0f}%).")
     print(f"-> {out / 'alerts_history.csv'}\n-> {out / 'submission' / 'alerts_now.csv'}")
 
 

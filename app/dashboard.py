@@ -140,11 +140,12 @@ with tab_fc:
 
 @st.cache_data(show_spinner="Считаю сигналы…")
 def get_signals(synthetic: bool, target: str, origin: pd.Timestamp):
-    from pvh.alerts import compute_signals, current_alerts, evaluate
+    from pvh.alerts import calendar_note, compute_signals, current_alerts, evaluate
     panel, _ = get_data(synthetic)
     h = history_until(panel, origin)
     sig = compute_signals(h, target, cfg["group_ids"])
-    return current_alerts(sig, h[target].last_valid_index()), evaluate(h, target, sig)
+    cal = calendar_note(h, target, origin + pd.Timedelta(weeks=1))
+    return current_alerts(sig, h[target].last_valid_index()), evaluate(h, target, sig), cal
 
 
 @st.cache_data(show_spinner="Пересчитываю прогноз по сценарию…")
@@ -160,9 +161,13 @@ with tab_sig:
     if target != cfg["target"] or synthetic:
         st.info("Сигналы и сценарии настроены на целевой ряд из конфига и настоящие данные.")
     else:
-        now, hist_ev = get_signals(synthetic, target, origin)
+        now, hist_ev, cal = get_signals(synthetic, target, origin)
         st.markdown(f"**Сигналы на неделю {now['неделя'].iloc[0]}** — крупные события рынка (порог в σ за прошлый год)")
         st.dataframe(now.drop(columns="неделя").round(2), hide_index=True, width="stretch")
+        st.caption(f"Календарь: неделя {cal['неделя']} — {cal['неделя месяца']}-я неделя месяца; в такие недели цена росла в "
+                   f"{cal['рост в такие недели, %']:.0f}% случаев и снижалась в {cal['снижение в такие недели, %']:.0f}% "
+                   f"(в среднем {cal['рост в среднем, %']:.0f}% и {cal['снижение в среднем, %']:.0f}%). "
+                   "Повышения чаще объявляют в начале месяца.")
         st.markdown("**Как такие сигналы срабатывали раньше** — доля эпизодов, где цена Достыка пошла в сторону сигнала")
         cols = ["сигнал", "период", "эпизодов"] + [c for c in hist_ev.columns if c.startswith("угадал за")]
         st.dataframe(hist_ev[cols].round(0), hide_index=True, width="stretch")
