@@ -22,6 +22,7 @@ from joblib import Parallel, delayed  # noqa: E402
 from pvh.autolab import DirectEngine, Scorer  # noqa: E402
 from pvh.config import load_config, resolve  # noqa: E402
 from pvh.data import history_until  # noqa: E402
+from pvh.factory_lib import features  # noqa: E402
 from pvh.pipeline import load_data  # noqa: E402
 from pvh.report import REGIMES  # noqa: E402
 
@@ -44,26 +45,11 @@ real = L[~L["плацебо"]].sample(args.n, random_state=1)
 plac = L[L["плацебо"]].sample(args.n, random_state=2)
 
 
-def features(spec):
-    parts = []
-    for g in spec["groups"]:
-        X = bank[g]
-        pl = spec["placebo"]
-        if pl and g == pl["replace"]:
-            r = np.random.default_rng(pl["seed"])
-            if pl["kind"] == "noise":
-                X = pd.DataFrame(r.normal(size=X.shape), index=X.index, columns=X.columns)
-            else:
-                X = pd.DataFrame(np.roll(X.to_numpy(), int(r.integers(52, 260)), axis=0), index=X.index, columns=X.columns)
-        parts.append(X)
-    return pd.concat(parts, axis=1)
-
-
 def run(specs):
     out = []
     for s in specs:
         eng = DirectEngine(hist, T, origins, H, shrink=s["shrink"], winsor=s["winsor"], halflife=s["halflife"])
-        out.append(np.log(eng.to_levels(eng.run(features(s), s["loss"]))))
+        out.append(np.log(eng.to_levels(eng.run(features(s, bank), s["loss"]))))
     return out
 
 

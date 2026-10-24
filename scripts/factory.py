@@ -29,6 +29,7 @@ from pvh.autolab import DirectEngine, Scorer, causality_check  # noqa: E402
 from pvh.backtest import make_origins  # noqa: E402
 from pvh.config import load_config, resolve  # noqa: E402
 from pvh.data import history_until  # noqa: E402
+from pvh.factory_lib import OPS, features  # noqa: E402
 from pvh.models import direct as D  # noqa: E402
 from pvh.night_groups import batch1_groups, batch2_groups  # noqa: E402
 from pvh.pipeline import load_data  # noqa: E402
@@ -39,6 +40,7 @@ ap.add_argument("--hours", type=float, default=2.0)
 ap.add_argument("--jobs", type=int, default=3)
 ap.add_argument("--chunk", type=int, default=120)
 ap.add_argument("--seed", type=int, default=None)
+ap.add_argument("--ops", action="store_true", help="преобразования групп: лаги, скользящее среднее, знак, квадрат, модуль, произведение")
 args = ap.parse_args()
 
 cfg = load_config()
@@ -108,6 +110,10 @@ def make_spec(rng):
     spec = {"groups": list(dict.fromkeys(core + add)), "loss": str(rng.choice(["l1", "l2"])),
             "shrink": float(rng.choice([0.01, 0.05, 0.2, 1.0])), "halflife": [None, 104, 260][int(rng.integers(3))],
             "winsor": float(rng.choice([0.01, 0.05])), "placebo": None}
+    if args.ops and rng.random() < 0.6:            # преобразования добавленных групп (ядро не трогаем)
+        spec["ops"] = {g: str(rng.choice(OPS)) for g in add if rng.random() < 0.7}
+        if len(add) >= 2 and rng.random() < 0.3:
+            spec["interact"] = [add[0], add[1]]
     if rng.random() < 0.25:
         kind = str(rng.choice(["noise", "shift"]))
         spec["placebo"] = {"kind": kind, "seed": int(rng.integers(1e9)), "replace": add[0]}
@@ -116,22 +122,6 @@ def make_spec(rng):
 
 def spec_key(spec):
     return hashlib.md5(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
-
-
-def features(spec, bank):
-    parts = []
-    for gname in spec["groups"]:
-        X = bank[gname]
-        pl = spec["placebo"]
-        if pl and gname == pl["replace"]:
-            r = np.random.default_rng(pl["seed"])
-            if pl["kind"] == "noise":
-                X = pd.DataFrame(r.normal(size=X.shape), index=X.index, columns=[f"placebo:{c}" for c in X.columns])
-            else:                                       # сдвиг по кругу на 1–5 лет: распределение то же, связи нет
-                shift = int(r.integers(52, 260))
-                X = pd.DataFrame(np.roll(X.to_numpy(), shift, axis=0), index=X.index, columns=[f"placebo:{c}" for c in X.columns])
-        parts.append(X)
-    return pd.concat(parts, axis=1)
 
 
 def run_chunk(specs, bank, hist, origins):
@@ -164,7 +154,8 @@ while time.time() < t_end:
     rows = []
     for p, r in zip(parts, res):
         for spec, F in zip(p, r):
-            row = {"key": spec_key(spec), "идея": " + ".join(spec["groups"]) + f" [{spec['loss']}, λ={spec['shrink']}, "
+            ops = "".join(f" {g}|{o}" for g, o in spec.get("ops", {}).items()) + (" ×" if spec.get("interact") else "")
+            row = {"key": spec_key(spec), "идея": " + ".join(spec["groups"]) + ops + f" [{spec['loss']}, λ={spec['shrink']}, "
                    f"hl={spec['halflife']}, w={spec['winsor']}]", "плацебо": spec["placebo"] is not None,
                    "spec": json.dumps(spec, ensure_ascii=False)}
             row.update({k: round(float(v), 5) for k, v in scorer.score(F).items()})

@@ -24,6 +24,7 @@ from joblib import Parallel, delayed  # noqa: E402
 from pvh.autolab import DirectEngine, Scorer, findings  # noqa: E402
 from pvh.config import load_config, resolve  # noqa: E402
 from pvh.data import history_until  # noqa: E402
+from pvh.factory_lib import features  # noqa: E402
 from pvh.pipeline import load_data  # noqa: E402
 from pvh.report import REGIMES  # noqa: E402
 
@@ -45,23 +46,8 @@ ledger = pd.read_csv(OUT / "ledger.csv")
 GRID = list(itertools.product(["l1", "l2"], [0.01, 0.05, 0.2, 1.0], [None, 104, 260], [0.01, 0.05]))
 
 
-def features(spec):
-    parts = []
-    for gname in spec["groups"]:
-        X = bank[gname]
-        pl = spec["placebo"]
-        if pl and gname == pl["replace"]:
-            r = np.random.default_rng(pl["seed"])
-            if pl["kind"] == "noise":
-                X = pd.DataFrame(r.normal(size=X.shape), index=X.index, columns=X.columns)
-            else:
-                X = pd.DataFrame(np.roll(X.to_numpy(), int(r.integers(52, 260)), axis=0), index=X.index, columns=X.columns)
-        parts.append(X)
-    return pd.concat(parts, axis=1)
-
-
 def neighborhood(spec, variant):
-    X = features(spec)
+    X = features(spec, bank)
     hits = []
     for loss, shrink, hl, w in GRID:
         eng = DirectEngine(hist, T, origins, H, shrink=shrink, winsor=w, halflife=hl)
