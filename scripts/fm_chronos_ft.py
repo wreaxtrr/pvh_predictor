@@ -1,6 +1,6 @@
 """Chronos-2 с дообучением (LoRA) на рядах ПВХ — без заглядывания вперёд.
 
-Для каждого года Y модель дообучается на данных строго до 1 января Y (Достык + все рынки ПВХ, ковариаты —
+Для каждого года Y ≥ --from-year модель дообучается на данных строго до 1 января Y (Достык + все рынки ПВХ, ковариаты —
 спот и фьючерс Китая) и прогнозирует даты отсечки года Y; контекст прогноза — только до последней известной недели.
 
     fm_venv/bin/python scripts/fm_chronos_ft.py --steps 150
@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ap = argparse.ArgumentParser()
 ap.add_argument("--steps", type=int, default=150)
 ap.add_argument("--lr", type=float, default=1e-5)
+ap.add_argument("--from-year", type=int, default=2021, help="раньше — без дообучения (рынков ПВХ в данных ещё нет)")
 args = ap.parse_args()
 torch.set_num_threads(2)
 from chronos import Chronos2Pipeline  # noqa: E402
@@ -45,7 +46,7 @@ for year in sorted(O["origin"].dt.year.unique()):
     cut = pd.Timestamp(year, 1, 1) - pd.Timedelta(days=1)
     train = [task(S["y_interp"], cut)] + [task(P[c], cut) for c in P.columns if P[c].loc[:cut].notna().sum() > 52]
     train = [t for t in train if len(t["target"]) > 52]
-    pipe = base if not train else base.fit(train, prediction_length=H, finetune_mode="lora", learning_rate=args.lr, num_steps=args.steps,
+    pipe = base if (not train or year < args.from_year) else base.fit(train, prediction_length=H, finetune_mode="lora", learning_rate=args.lr, num_steps=args.steps,
                     batch_size=32, context_length=512, output_dir=str(ROOT / "outputs/fm/ft_tmp"),
                     remove_printer_callback=True)
     rows = O[O["origin"].dt.year == year]

@@ -195,6 +195,29 @@ def cmd_alerts(cfg, args):
     print(f"-> {out / 'alerts_history.csv'}\n-> {out / 'submission' / 'alerts_now.csv'}")
 
 
+def cmd_scenario(cfg, args):
+    """Сценарии «что если»: Китай, нефть, сырьё на неделе отсечки → прогноз модели сдачи."""
+    from .scenario import default_scenarios, scenario_table
+
+    long, panel = load_data(cfg, args.synthetic)
+    model = cfg["forecast"]["model"]
+    out = output_dir(cfg, args.synthetic)
+    qpath = out / f"intervals_{model}.csv"
+    qtable = pd.read_csv(qpath, index_col="h") if qpath.exists() else None
+    rpath = out / "backtest_records.csv"
+    records = pd.read_csv(rpath, parse_dates=["origin", "week_start"]) if rpath.exists() else None
+    if args.china is not None or args.oil is not None or args.costs is not None:
+        shocks = {k: v for k, v in (("china", args.china), ("oil", args.oil), ("costs", args.costs)) if v is not None}
+        tab = scenario_table(panel, cfg, model, {"базовый": {}, "сценарий": shocks}, qtable, records).round(2).set_index("сценарий")
+    else:
+        tab = default_scenarios(panel, cfg, model, qtable, records)
+        (out / "submission").mkdir(exist_ok=True)
+        tab.to_csv(out / "submission" / "scenarios.csv")
+    pd.set_option("display.width", 200)
+    print(f"Модель {model}, отсечка {cfg['origin'].date()}: прогноз в % к последней цене")
+    print(tab.to_string())
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):  # Git Bash / VS Code на Windows иначе получают cp1251
         if hasattr(stream, "reconfigure"):
@@ -229,6 +252,10 @@ def main(argv=None):
     ra.add_argument("--first-origin")
     ra.add_argument("--model")
     sub.add_parser("alerts", parents=[common], help="сигналы для закупщика: сейчас и точность на истории")
+    sc_ = sub.add_parser("scenario", parents=[common], help="что если: Китай / нефть / сырьё на неделе отсечки")
+    sc_.add_argument("--china", type=float, help="изменение Китая за неделю, %%")
+    sc_.add_argument("--oil", type=float, help="изменение нефти, %%")
+    sc_.add_argument("--costs", type=float, help="изменение нафты и этилена, %%")
     fe = sub.add_parser("fetch-external", parents=[common], help="скачать внешние ряды (Sina, 100ppi, FRED, ЦБ) до отсечки")
     fe.add_argument("--only", help="futures,macro,spot,positions,news,extra,freight,steo,weather,world")
 
@@ -244,7 +271,7 @@ def main(argv=None):
     handlers = {
         "demo-data": cmd_demo_data, "catalog": cmd_catalog, "backtest": cmd_backtest, "holdout": cmd_holdout,
         "forecast": cmd_forecast, "leadlag": cmd_leadlag, "fetch-futures": cmd_fetch_futures,
-        "fetch-external": cmd_fetch_external, "run-all": cmd_run_all, "alerts": cmd_alerts,
+        "fetch-external": cmd_fetch_external, "run-all": cmd_run_all, "alerts": cmd_alerts, "scenario": cmd_scenario,
     }
     try:
         handlers[args.cmd](cfg, args)
