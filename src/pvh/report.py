@@ -474,7 +474,7 @@ def plot_idea_cloud(ledger: pd.DataFrame, highlights: pd.DataFrame | None = None
     ax.set_ylim(*lim[1])
     ax.set_xlabel("выигрыш к naive на 2017–23, п.п. sMAPE (левее — лучше)")
     ax.set_ylabel("выигрыш к naive на 2024–26, п.п. (ниже — лучше)")
-    ax.set_title("13 тыс. идей фабрики: сдача — в углу «лучше на обоих периодах»", loc="left")
+    ax.set_title(f"{len(ledger) / 1000:.0f} тыс. идей фабрики: сдача — в углу «лучше на обоих периодах»", loc="left")
     leg = ax.legend(loc="upper left", fontsize=8.5, markerscale=3)
     for h in leg.legend_handles:
         h.set_alpha(0.8)
