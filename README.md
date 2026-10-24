@@ -35,6 +35,11 @@
 - **Сигналы для закупщика** (`python run.py alerts`): крупные движения Китая и фьючерса DCE, разрыв Достык–Китай, шоки
   нефти и сырья — сейчас и как часто после них цена шла в указанную сторону (например, резкое движение Китая за неделю:
   через 4 недели в ту же сторону в 92% эпизодов 2017–23 и 75% — 2024–26). На дату отсечки горят два сигнала «вниз».
+- **День 2** (`docs/DAY2_REPORT.md`): фабрика идей, foundation-модели (Chronos), нелинейные модели, общая модель по
+  рынкам ПВХ — сдачу не обогнало ничто. Главное наблюдение — развилка режимов: всё, что сильнее реагирует на разрыв
+  с Китаем, выигрывает на 2024–26 и проигрывает на 2017–23; сдача держит середину.
+- **Интервалы** адаптивные: ширина по текущей волатильности Китая (`forecast.interval_scale`); на истории 80%-интервал
+  накрывает факт в 78.5% случаев.
 - Честно: выигрыш у naive на грани значимости (t ≈ −2.0) — рынок близок к случайному блужданию.
 
 ## Запуск с нуля (так модель обучает жюри)
@@ -66,12 +71,15 @@ pytest                             # в т.ч. тесты на утечку бу
 | `python run.py forecast [--model ens_inv]` | боевой прогноз + файлы для сдачи | `outputs/submission/forecast.csv`, `strategy.csv` |
 | `python run.py leadlag` | какие ряды опережают цель | `outputs/leadlag.csv` |
 | `python run.py alerts` | сигналы для закупщика: сейчас и точность на истории | `outputs/submission/alerts_now.csv`, `outputs/alerts_history.csv` |
+| `python run.py scenario [--china 7 --oil -15]` | что если: Китай / нефть / сырьё на неделе отсечки → прогноз сдачи | `outputs/submission/scenarios.csv` |
 | `python run.py fetch-external [--only spot,news]` | внешние ряды до отсечки | `data/external/*.csv` |
 | `python run.py fetch-futures` | все контракты ПВХ на DCE (кривая на каждую дату) | `data/external/dce_pvc_futures.csv` |
 | `python scripts/make_final_notebook.py` | **итоговый ноутбук под защиту** | `notebooks/final.ipynb` (в репозитории) |
 | `python scripts/make_model_notebook.py` | подробное сравнение всех моделей | `notebooks/models_comparison.ipynb` |
 | `python scripts/idea_lab_run.py`, `ensemble_lab.py`, `variant_lab.py`, `week1_lab*.py` | лаборатория идей | `docs/IDEAS_LOG.md` |
 | `python scripts/night_lab.py`, `night_lab2.py`, `night_ens.py` | ночной массовый перебор идей и ансамблей | `outputs/night*/` |
+| `python scripts/factory.py --hours 2 [--ops]`, `factory_w1.py`, `factory_verify.py`, `factory_report.py` | фабрика идей: непрерывный перебор с плацебо и проверкой устойчивости | `outputs/factory/`, `docs/FACTORY.md` |
+| `fm_venv/bin/python scripts/fm_chronos.py`, `fm_statsforecast.py` | foundation-модели и statsforecast в отдельном окружении | `outputs/fm/` |
 | `streamlit run app/dashboard.py` | дашборд | — |
 
 Общие флаги: `--synthetic` (синтетика, пишется в `outputs/synthetic/`), `--target`, `--origin`, `--config`.
