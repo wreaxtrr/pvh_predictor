@@ -68,6 +68,12 @@ def _band_tar(cfg):
     return BandTAR(_group(cfg, "china_external"))
 
 
+def _week1(cfg):
+    from .week1 import Week1Classifier, f_strong_signals
+
+    return Week1Classifier(f_strong_signals(_group(cfg, "china_external")))
+
+
 def _analogs(cfg):
     from .analogs import Analogs
 
@@ -141,7 +147,9 @@ _FACTORIES = {
     "pressure_plus": _pressure_plus,
     "band_tar": _band_tar,
     "horizon_dyn": lambda cfg: HorizonBlendDyn("naive", ["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg)),
-    "horizon_blend": lambda cfg: HorizonBlend("naive", ["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg)),
+    "week1_strong": _week1,
+    "horizon_blend": lambda cfg: HorizonBlend("week1_strong", ["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg)),
+    "horizon_blend_naive": lambda cfg: HorizonBlend("naive", ["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg)),
     "blend_gaps_pressure": lambda cfg: Ensemble(["big_gaps", "pressure_plus"], builder=lambda n: build_model(n, cfg),
                                                 name="blend_gaps_pressure"),
     "catch_up_china_oil_big": _lin(lambda cfg: D.combine(D.f_catch_up_asym(_group(cfg, "china_external")),

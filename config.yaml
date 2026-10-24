@@ -89,7 +89,7 @@ backtest:
            catch_up_spot, big_players, lgbm_ext, futures_drift, news,
            catch_up_asym, pressure, pressure_fut, pressure_med, pressure_fut_med, analogs,
            cost_shock, catch_up_china_big, catch_up_china_oil_big, big_gaps, catch_up_smooth, pressure_plus,
-           band_tar, blend_gaps_pressure, horizon_blend]
+           band_tar, blend_gaps_pressure, horizon_blend, horizon_blend_naive, week1_strong]
 
 # Ансамбли по группам горизонтов: веса на каждой дате — только по прошлому (src/pvh/stack.py)
 stack:
@@ -108,7 +108,8 @@ stack:
   methods: [equal, topk, inv, regime]
 
 # Финальный выбор (обоснование — docs/IDEAS_LOG.md, «Разные модели на разных неделях»):
-# прогноз — horizon_blend: неделя 1 — naive (цена чаще всего стоит), к 4-й неделе плавно до пары
+# прогноз — horizon_blend: неделя 1 — специалист week1_strong (сдвигается только при сильном сигнале),
+# к 4-й неделе плавно до пары
 # big_gaps + pressure_plus. sMAPE 5.67 против 5.97 у naive (t = −2.0) и 5.75 у ансамбля ens_inv;
 # лучше ансамбля и на 2017–23, и на 2024–26. Запасной вариант с меньшим худшим окном — ens_inv.
 forecast:

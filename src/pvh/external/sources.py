@@ -294,3 +294,17 @@ def fetch_extra(cutoff, out: Path, start="2015-01-01") -> pd.DataFrame:
         warnings.warn(f"погода: {e}")
     df = pd.concat(frames, ignore_index=True)
     return _save(cut(df, cutoff), out)
+
+
+def fetch_freight(cutoff, out: Path) -> pd.DataFrame:
+    """Фрахт: Baltic Dry Index (сухие грузы, дневной) и Drewry WCI (контейнеры, еженедельный, публикуется по четвергам)."""
+    import akshare as ak
+
+    frames = []
+    bdi = _retry(lambda: ak.macro_shipping_bdi())
+    frames.append(pd.DataFrame({"date": pd.to_datetime(bdi["日期"]), "series": "frt_BDI",
+                                "value": pd.to_numeric(bdi["最新值"], errors="coerce")}))
+    wci = _retry(lambda: ak.drewry_wci_index())
+    frames.append(pd.DataFrame({"date": pd.to_datetime(wci["date"]), "series": "frt_WCI",
+                                "value": pd.to_numeric(wci["wci"], errors="coerce")}))
+    return _save(cut(pd.concat(frames, ignore_index=True), cutoff), out)
