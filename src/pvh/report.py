@@ -480,3 +480,46 @@ def plot_idea_cloud(ledger: pd.DataFrame, highlights: pd.DataFrame | None = None
         h.set_alpha(0.8)
     fig.tight_layout()
     return fig
+
+
+def accuracy_ceilings(records: pd.DataFrame, panel: pd.DataFrame, target: str, leaders, sub_model: str,
+                      models=("horizon_blend", "big_gaps", "pressure_plus", "band_tar", "ens_inv", "naive", "theta")) -> pd.DataFrame:
+    """Потолки точности: «оракулы» заглядывают в будущее — это не модели, а мерка, сколько вообще можно выиграть.
+    Знание направления (размер шага — типичный по прошлому), выбор лучшей модели задним числом, знание будущего Китая."""
+    from .autolab import DirectEngine, smape_matrix
+    from .models.direct import log_price
+
+    origins = pd.DatetimeIndex(sorted(records["origin"].unique()))
+
+    def mat(m, col="forecast"):
+        return records[records.model == m].pivot(index="origin", columns="h", values=col).reindex(origins).to_numpy()
+
+    A, sub, naive = mat("naive", "actual"), mat(sub_model), mat("naive")
+    H = A.shape[1]
+    score = lambda F: float(np.nanmean(np.nanmean(smape_matrix(F, A), axis=1)))  # noqa: E731
+    rows = [("сдача", score(sub)), ("naive", score(naive))]
+    week = (origins - origins[0]).days.values // 7
+    chg = np.log(A / naive)
+    F = naive.copy()
+    for i in range(len(origins)):
+        for k in range(H):
+            known = (week + k + 1 <= week[i]) & np.isfinite(chg[:, k])
+            if known.sum() >= 10 and np.isfinite(chg[i, k]) and abs(chg[i, k]) > 1e-3:
+                F[i, k] = naive[i, k] * np.exp(np.sign(chg[i, k]) * np.median(np.abs(chg[known, k])))
+    rows.append(("знаем направление цены через h недель (размер — типичный)", score(F)))
+    E = np.stack([np.nanmean(smape_matrix(mat(m), A), axis=1) for m in models if m in set(records["model"])])
+    rows.append((f"на каждой дате задним числом — лучшая из {len(E)} моделей", float(np.nanmean(E.min(axis=0)))))
+    eng = DirectEngine(panel, target, origins, H)
+    china = pd.concat([log_price(panel, c) for c in leaders if c in panel], axis=1).mean(axis=1, skipna=False).ffill(limit=2)
+    cv, ly = china.to_numpy(), eng.d.to_numpy()
+    Fc = naive.copy()
+    for k in range(2, H + 1):
+        dy, dc = pd.Series(ly).shift(-k) - pd.Series(ly), pd.Series(cv).shift(-(k - 1)) - pd.Series(cv)
+        ok = dy.notna() & dc.notna()
+        beta = float((dy[ok] * dc[ok]).sum() / max(float((dc[ok] ** 2).sum()), 1e-9))
+        for i, (t0, g) in enumerate(zip(eng.t0, eng.gap)):
+            j = t0 + k + g - 1
+            if j < len(cv) and np.isfinite(cv[j]) and np.isfinite(cv[t0]):
+                Fc[i, k - 1] = naive[i, k - 1] * np.exp(beta * (cv[j] - cv[t0]))
+    rows.append(("знаем будущую цену ПВХ в Китае (Достык идёт за ней с лагом неделю)", score(Fc)))
+    return pd.DataFrame(rows, columns=["что знаем заранее", "sMAPE"]).set_index("что знаем заранее").round(2)
