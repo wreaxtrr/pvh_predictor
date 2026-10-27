@@ -75,11 +75,11 @@ def cmd_backtest(cfg, args):
 
 
 def cmd_holdout(cfg, args):
-    """Оценка на неделях после боевой отсечки — только если они есть в данных (демо/синтетика)."""
+    """Проверка на отложенных неделях — для синтетики и демо-данных, где они есть."""
     long, panel = load_data(cfg, args.synthetic)
     H, target, origin = cfg["horizon"], cfg["target"], cfg["origin"]
     if np.isnan(actuals_after(panel, target, origin, H)).all():
-        print(f"После {origin.date()} данных по {target} нет — это нормально для боевого режима.")
+        print(f"Отложенных недель по {target} в данных нет — это нормально для боевого режима.")
         return
     models = _models_arg(args.models, cfg["backtest"]["models"])
     rec = run_backtest(panel, target, models, cfg, [origin], H, verbose=False)
@@ -241,7 +241,7 @@ def main(argv=None):
     b.add_argument("--models", help=f"через запятую; доступны: {', '.join(AVAILABLE)}")
     b.add_argument("--step", type=int, help="шаг между датами отсечки, недель")
     b.add_argument("--first-origin", help="первая дата отсечки")
-    h = sub.add_parser("holdout", parents=[common], help="оценка после боевой отсечки (если данные есть)")
+    h = sub.add_parser("holdout", parents=[common], help="проверка на отложенных неделях (синтетика/демо)")
     h.add_argument("--models")
     f = sub.add_parser("forecast", parents=[common], help="боевой прогноз + forecast.csv/strategy.csv")
     f.add_argument("--model", help="модель (по умолчанию forecast.model из конфига)")

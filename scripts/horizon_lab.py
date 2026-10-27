@@ -7,7 +7,6 @@
     python scripts/horizon_lab.py
 """
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -218,7 +217,8 @@ print(f"сдача ens_inv: {s_sub.mean():.3f}, naive {s_naive.mean():.3f}")
 print(res.to_string())
 res.to_csv(out / "horizon_lab.csv")
 log = ROOT / "docs" / "IDEAS_LOG.md"
-lines = [f"\n## Разные модели на разных неделях, прогон {datetime.now():%Y-%m-%d %H:%M}\n",
+run_no = 1 + (log.read_text(encoding="utf-8").count("## Разные модели на разных неделях, прогон ") if log.exists() else 0)
+lines = [f"\n## Разные модели на разных неделях, прогон {run_no}\n",
          "| комбинация | sMAPE | к naive | худший режим | к сдаче 2017–23 | к сдаче 2024–26 | рабочая | лучше сдачи |",
          "|---|---|---|---|---|---|---|---|"]
 lines += [f"| {k} | {r['sMAPE']:.3f} | {r['к naive']:+.3f} | {r['худший режим']:+.3f} | {r['к сдаче 2017–23']:+.3f} | "

@@ -29,7 +29,7 @@ SPECS = {
 META = ["frequency", "nomenclature_ru", "prod_version", "port_name_ru", "country", "location", "basis", "currency", "measure_unit"]
 
 
-def make_synthetic_long(start: str = "2011-01-03", end: str = "2026-08-03", seed: int = 42) -> pd.DataFrame:
+def make_synthetic_long(start: str = "2011-01-03", end: str = "2026-06-29", seed: int = 42) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     days = pd.bdate_range(start, end)
     n = len(days)

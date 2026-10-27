@@ -4,7 +4,6 @@
 """
 import json
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +18,7 @@ from pvh.config import load_config, resolve  # noqa: E402
 cfg = load_config()
 OUT = resolve(cfg["paths"]["outputs"]) / "factory"
 L = pd.read_csv(OUT / "ledger.csv")
-lines = [f"# Фабрика идей: сводка ({datetime.now():%Y-%m-%d %H:%M})\n",
+lines = ["# Фабрика идей: сводка\n",
          "Случайный перебор на быстром движке (`scripts/factory.py`): наборы групп признаков × потеря × усадка × вес свежих "
          "данных × винзоризация. Каждая четвёртая идея — плацебо (одна группа заменена шумом или сдвинута по времени). "
          "Отбор по 2017–23, подтверждение на 2024–26; кандидаты дополнительно проверяются на устойчивость к "

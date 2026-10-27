@@ -7,7 +7,6 @@
     python scripts/variant_lab.py
 """
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -372,7 +371,8 @@ if vpath.exists():
 res.to_csv(vpath)
 res = res.loc[[n for n in variants]]
 log = ROOT / "docs" / "IDEAS_LOG.md"
-lines = [f"\n## Как модель учится, прогон {datetime.now():%Y-%m-%d %H:%M}\n",
+run_no = 1 + (log.read_text(encoding="utf-8").count("## Как модель учится, прогон ") if log.exists() else 0)
+lines = [f"\n## Как модель учится, прогон {run_no}\n",
          f"Вариант против своей базовой модели (sMAPE, п.п., минус = лучше). Порог: {TH[0]:+.3f} / {TH[1]:+.3f}\n",
          "| вариант | база | 2017–23 | 2024–26 | sMAPE | к naive | вердикт |", "|---|---|---|---|---|---|---|"]
 lines += [f"| {i} | {r['база']} | {r['к базе 2017–23']:+.3f} | {r['к базе 2024–26']:+.3f} | {r['sMAPE']:.3f} | "

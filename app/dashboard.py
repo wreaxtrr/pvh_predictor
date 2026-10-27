@@ -103,7 +103,7 @@ with tab_fc:
     h_show = hist[target].dropna().iloc[-156:]
     fig.add_scatter(x=h_show.index, y=h_show.values, name="история", line=dict(color="#444", width=2))
     if has_actual:
-        fig.add_scatter(x=fweeks, y=actual, name="факт (после отсечки)", line=dict(color="#444", width=2, dash="dot"))
+        fig.add_scatter(x=fweeks, y=actual, name="факт (проверка на истории)", line=dict(color="#444", width=2, dash="dot"))
     if main_f is not None:
         iv = apply_intervals(main_f, qtable)
         lo_c, hi_c = iv.columns[-2], iv.columns[-1]
@@ -128,7 +128,7 @@ with tab_fc:
             p = pnl_report(pos, actual, last)
             rows.append({"модель": name, "sMAPE": smape(actual, f), **smape_at(actual, f),
                          "P&L, %": p["pnl_pct"], "buy&hold, %": p["pnl_buy_hold_pct"], "oracle, %": p["pnl_oracle_pct"]})
-        st.markdown("**Качество на неделях после отсечки**")
+        st.markdown("**Качество прогноза на истории (выбрана прошлая дата отсечки)**")
         st.dataframe(pd.DataFrame(rows).sort_values("sMAPE").round(2), hide_index=True, width="stretch")
 
     if main_f is not None:

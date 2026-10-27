@@ -6,7 +6,6 @@
 """
 import argparse
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +99,8 @@ res = pd.DataFrame(rows).set_index("модель").round(3)
 pd.set_option("display.width", 200)
 print(res.to_string())
 log = ROOT / "docs" / "IDEAS_LOG.md"
-lines = [f"\n## Самостоятельные модели, прогон {datetime.now():%Y-%m-%d %H:%M}\n",
+run_no = 1 + (log.read_text(encoding="utf-8").count("## Самостоятельные модели, прогон ") if log.exists() else 0)
+lines = [f"\n## Самостоятельные модели, прогон {run_no}\n",
          "Рабочая — лучше naive на 2017–23 и на 2024–26, худший режим ≤ +1 п.п.\n",
          "| модель | sMAPE | к naive | 2017–23 | 2024–26 | худший режим | вердикт |", "|---|---|---|---|---|---|---|"]
 lines += [f"| {k} | {r['sMAPE']:.3f} | {r['к naive']:+.3f} | {r['2017–23']:+.3f} | {r['2024–26']:+.3f} | "

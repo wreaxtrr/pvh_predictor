@@ -5,7 +5,6 @@
     python scripts/week1_lab2.py
 """
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,7 +97,8 @@ pd.set_option("display.width", 220)
 print(f"naive на неделе 1: {h1.groupby('model')['e_naive'].mean().iloc[0]:.4f}")
 print(res.to_string())
 log = ROOT / "docs" / "IDEAS_LOG.md"
-lines = [f"\n## Специалисты по 1-й неделе, круг 2 (поверх S5), прогон {datetime.now():%Y-%m-%d %H:%M}\n",
+run_no = 1 + (log.read_text(encoding="utf-8").count("## Специалисты по 1-й неделе, круг 2 (поверх S5), прогон ") if log.exists() else 0)
+lines = [f"\n## Специалисты по 1-й неделе, круг 2 (поверх S5), прогон {run_no}\n",
          "| специалист | неделя 1 | к S5 2017–23 | к S5 2024–26 | сдвигался, % | угадал направление, % | вердикт |",
          "|---|---|---|---|---|---|---|"]
 lines += [f"| {k} | {r['неделя 1']:.3f} | {r['к S5 2017–23']:+.4f} | {r['к S5 2024–26']:+.4f} | "

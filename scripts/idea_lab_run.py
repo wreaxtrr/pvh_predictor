@@ -8,7 +8,6 @@
 import argparse
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,7 +94,8 @@ head = ("# Журнал идей\n\nКаждая идея проверяется
         "«2017–23 / 2024–26», минус = лучше. Для B и C порог — лучше 95% из 20 плацебо (случайный шум).\n")
 cols = ["идея", "гипотеза", "плацебо", "A: к naive", "худший режим", "B: к ансамблю", "C: поверх ядра", "вердикт"]
 batch = ver.loc[[i.name for i in ideas]].reset_index()[cols]
-lines = [f"\n## Прогон {datetime.now():%Y-%m-%d %H:%M}\n",
+run_no = 1 + (log.read_text(encoding="utf-8").count("## Прогон ") if log.exists() else 0)
+lines = [f"\n## Прогон {run_no}\n",
          f"Порог плацебо: B {fmt(th.get('B'))}, C {fmt(th.get('C'))}\n",
          "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
 lines += ["| " + " | ".join(str(x) for x in r) + " |" for _, r in batch.iterrows()]

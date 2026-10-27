@@ -24,7 +24,7 @@ def test_excel_serial_dates_and_series_ids(long_df):
 
 
 def test_orgs_raw_format():
-    """Формат файла оргов 2026-10-06: цена в k, служебная «выборка», дата уже datetime."""
+    """Текущий формат файла оргов: цена в k, служебная «выборка», дата уже datetime."""
     raw = pd.DataFrame({
         "report_date": pd.to_datetime(["2026-06-26", "2026-07-03", "2026-07-03"]),
         "scenario": "факт", "frequency": "еженедельно",

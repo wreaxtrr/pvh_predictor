@@ -5,7 +5,6 @@
 """
 import argparse
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -389,7 +388,8 @@ if not log.exists():
                    "(доля выборок, где улучшение ≤ 0).\n", encoding="utf-8")
 cols = ["баллы", "P&L, %", "просадка, %", "в рынке, %", "Δ баллы 2017–23", "Δ баллы 2024–26", "p (бутстреп)", "вердикт"]
 batch = res.loc[[k for k in STRATEGIES if k in res.index]]
-lines = [f"\n## Прогон {datetime.now():%Y-%m-%d %H:%M}\n", "| стратегия | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
+run_no = 1 + (log.read_text(encoding="utf-8").count("## Прогон ") if log.exists() else 0)
+lines = [f"\n## Прогон {run_no}\n", "| стратегия | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
 lines += ["| " + k + " | " + " | ".join(f"{r[c]:.2f}" if isinstance(r[c], float) else str(r[c]) for c in cols) + " |"
           for k, r in batch.iterrows()]
 with open(log, "a", encoding="utf-8") as f:

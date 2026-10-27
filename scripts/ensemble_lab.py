@@ -7,7 +7,6 @@
     python scripts/ensemble_lab.py
 """
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,7 +96,8 @@ print(f"порог «случайных ансамблей» (5%): {th.round(3)}
 print(res.sort_values("к ens_inv 2017–23").to_string())
 
 log = ROOT / "docs" / "IDEAS_LOG.md"
-lines = [f"\n## Сборка прогноза, прогон {datetime.now():%Y-%m-%d %H:%M}\n",
+run_no = 1 + (log.read_text(encoding="utf-8").count("## Сборка прогноза, прогон ") if log.exists() else 0)
+lines = [f"\n## Сборка прогноза, прогон {run_no}\n",
          "Сравнение с текущей сдачей ens_inv (sMAPE, п.п., минус = лучше). "
          f"Порог — лучше 95% случайных ансамблей: {th[0]:+.3f} / {th[1]:+.3f}\n",
          "| идея | 2017–23 | 2024–26 | вердикт |", "|---|---|---|---|"]

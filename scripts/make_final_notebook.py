@@ -171,8 +171,8 @@ cells = [
     md("## 8. Боевой прогноз и стратегия"),
     code("ctx = Context(hist, T, ORIGIN, H)\nmembers = {m: build_model(m, cfg).predict(ctx) for m in ['week1_strong', 'big_gaps', 'pressure_plus']}\n"
          "R.plot_final_ensemble(final, y, ORIGIN, members, f'Сдача: {FM}; стратегия по {SM}', label='прогноз (сдача)', members_label='модели в составе: week1_strong, big_gaps, pressure_plus'); plt.show()\n"
-         "show = final[['week_start', 'horizon', 'forecast', 'lo_80', 'hi_80', 'lo_95', 'hi_95', 'position']].copy()\n"
-         "show['week_start'] = show['week_start'].dt.date; show.round(4)"),
+         "show = final[['horizon', 'forecast', 'lo_80', 'hi_80', 'lo_95', 'hi_95', 'position']].copy()\n"
+         "show.rename(columns={'horizon': 'неделя прогноза'}).set_index('неделя прогноза').round(4)"),
     md("**Почему «продаём» все 13 недель.** Модели ждут снижения: Достык на ~14% дороже Китая относительно нормы и "
        "отдал мартовский шок меньше Китая и сырья. Спорный момент — за последнюю неделю Китай вырос на 1.5%: правило "
        "«недели 1–2 по Китаю» поставило бы на них покупку. Но в истории похожих ситуаций (Китай вырос > 1%, Достык "
@@ -255,5 +255,7 @@ if __name__ == "__main__":
     nb = build()
     out = ROOT / "notebooks" / "final.ipynb"
     ExecutePreprocessor(timeout=1800, kernel_name="python3").preprocess(nb, {"metadata": {"path": str(ROOT / "notebooks")}})
+    for cell in nb.cells:  # время выполнения ячеек ноутбуку не нужно
+        cell.metadata.pop("execution", None)
     nbf.write(nb, out)
     print(f"-> {out}")
