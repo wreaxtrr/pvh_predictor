@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -51,19 +52,24 @@ def test_backtest_and_leaderboard(panel, cfg):
 
 def test_forecast_and_submission_with_templates(panel, cfg):
     H = cfg["horizon"]
-    weeks = horizon_weeks(ORIGIN, H).strftime("%Y-%m-%d")
-    pd.DataFrame({"week_start": weeks, "horizon": range(1, H + 1), "forecast": np.nan}).to_csv(
-        cfg["paths"]["forecast_template"], index=False)
-    pd.DataFrame({"week_start": weeks, "position": 0}).to_csv(cfg["paths"]["strategy_template"], index=False)
+    # шаблоны в формате оргов: пятницы недель прогноза, разделитель «;», пустые колонки интервала
+    weeks = (horizon_weeks(ORIGIN, H) + pd.Timedelta(days=4)).strftime("%Y-%m-%d")
+    pd.DataFrame({"week_start": weeks, "horizon": range(1, H + 1), "forecast": np.nan, "forecast_lower": np.nan,
+                  "forecast_upper": np.nan}).to_csv(cfg["paths"]["forecast_template"], index=False, sep=";")
+    pd.DataFrame({"week_start": weeks, "position": np.nan}).to_csv(cfg["paths"]["strategy_template"], index=False, sep=";")
 
     df, last = make_forecast(panel, cfg, "comb", ORIGIN, "S019")
     assert len(df) == H and (df["forecast"] > 0).all()
     assert (df["lo_95"] <= df["forecast"]).all() and (df["forecast"] <= df["hi_95"]).all()
     assert {"m_naive", "m_holt_damped", "m_theta"} <= set(df.columns)
 
-    fc_path, st_path = write_submission(df, cfg, Path(cfg["paths"]["outputs"]))
-    fc, st = pd.read_csv(fc_path), pd.read_csv(st_path)
-    assert list(fc.columns) == ["week_start", "horizon", "forecast"] and fc["forecast"].notna().all()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")          # даты и колонки обязаны совпасть с шаблоном
+        fc_path, st_path = write_submission(df, cfg, Path(cfg["paths"]["outputs"]))
+    fc, st = pd.read_csv(fc_path, sep=";"), pd.read_csv(st_path, sep=";")
+    assert list(fc.columns) == ["week_start", "horizon", "forecast", "forecast_lower", "forecast_upper"]
+    assert fc.notna().all().all() and (fc["forecast_lower"] <= fc["forecast"]).all() and (fc["forecast"] <= fc["forecast_upper"]).all()
+    assert list(fc["week_start"]) == list(weeks) and list(st["week_start"]) == list(weeks)
     assert list(st.columns) == ["week_start", "position"] and set(st["position"]) <= {-1, 0, 1}
 
 

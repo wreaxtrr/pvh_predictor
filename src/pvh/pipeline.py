@@ -176,45 +176,39 @@ def make_forecast(panel: pd.DataFrame, cfg: dict, model_name: str, origin, targe
     return df, last
 
 
-def _fmt_dates(s: pd.Series) -> pd.Series:
-    return pd.to_datetime(s).dt.strftime("%Y-%m-%d")
+SUBMISSION_SEP = ";"            # формат шаблонов оргов
+OBS_WEEKDAY_SHIFT = 4           # цена цели публикуется по пятницам: метка недели = понедельник + 4 дня
 
 
 def write_submission(df: pd.DataFrame, cfg: dict, out: Path) -> tuple[Path, Path]:
-    """Файлы для сдачи. Если есть шаблоны оргов — заполняем их (даты и горизонты берём из шаблона)."""
+    """Файлы для сдачи в формате оргов: week_start;horizon;forecast;forecast_lower;forecast_upper и week_start;position.
+
+    week_start — пятница недели прогноза (день публикации цены). Если шаблоны оргов лежат по путям из конфига,
+    даты берём из них и сверяем со своими. Интервал — уровень forecast.submission_interval (по умолчанию 80%).
+    """
     sub = out / "submission"
     sub.mkdir(parents=True, exist_ok=True)
     by_h = df.set_index("horizon")
+    level = int(round(100 * cfg["forecast"].get("submission_interval", 0.8)))
+    ours = (pd.to_datetime(by_h["week_start"]) + pd.Timedelta(days=OBS_WEEKDAY_SHIFT)).dt.strftime("%Y-%m-%d")
+    fc = pd.DataFrame({"week_start": ours.to_numpy(), "horizon": by_h.index.to_numpy(),
+                       "forecast": by_h["forecast"].to_numpy(),
+                       "forecast_lower": by_h[f"lo_{level}"].to_numpy(), "forecast_upper": by_h[f"hi_{level}"].to_numpy()})
+    stg = pd.DataFrame({"week_start": ours.to_numpy(), "position": by_h["position"].astype(int).to_numpy()})
 
-    tpl_path = resolve(cfg["paths"]["forecast_template"])
-    if tpl_path.exists():
-        fc = pd.read_csv(tpl_path)
-        fc["forecast"] = by_h["forecast"].reindex(fc["horizon"]).to_numpy()
-        ours = by_h["week_start"].reindex(fc["horizon"]).to_numpy()
-        if not np.array_equal(pd.to_datetime(fc["week_start"]).to_numpy(), ours):
-            warnings.warn("week_start в шаблоне не совпадает с origin + 7·h — проверьте, что такое origin у оргов!")
-        if fc["forecast"].isna().any():
-            warnings.warn("В шаблоне есть горизонты, для которых нет прогноза")
-    else:
-        fc = df[["week_start", "horizon", "forecast"]].copy()
-        fc["week_start"] = _fmt_dates(fc["week_start"])
-
-    st_path = resolve(cfg["paths"]["strategy_template"])
-    if st_path.exists():
-        stg = pd.read_csv(st_path)
-        pos = df.set_index("week_start")["position"]
-        stg["position"] = pos.reindex(pd.to_datetime(stg["week_start"])).to_numpy()
-        if stg["position"].isna().any():
-            warnings.warn("Даты шаблона стратегии не совпали с прогнозом — заполняю по порядку")
-            stg["position"] = df["position"].to_numpy()[: len(stg)]
-        stg["position"] = stg["position"].astype(int)
-    else:
-        stg = df[["week_start", "position"]].copy()
-        stg["week_start"] = _fmt_dates(stg["week_start"])
+    for path, ours_df in ((cfg["paths"]["forecast_template"], fc), (cfg["paths"]["strategy_template"], stg)):
+        tpl_path = resolve(path)
+        if tpl_path.exists():
+            tpl = pd.read_csv(tpl_path, sep=None, engine="python", encoding="utf-8-sig")  # шаблоны оргов — с BOM
+            if list(tpl["week_start"].astype(str)) != list(ours_df["week_start"]):
+                warnings.warn(f"Даты в шаблоне {tpl_path.name} не совпадают с нашими — проверьте дату отсечки")
+            missing = set(tpl.columns) - set(ours_df.columns)
+            if missing:
+                warnings.warn(f"В шаблоне {tpl_path.name} есть колонки, которых мы не заполняем: {sorted(missing)}")
 
     fc_path, st_out = sub / "forecast.csv", sub / "strategy.csv"
-    fc.to_csv(fc_path, index=False)
-    stg.to_csv(st_out, index=False)
+    fc.round(6).to_csv(fc_path, index=False, sep=SUBMISSION_SEP)
+    stg.to_csv(st_out, index=False, sep=SUBMISSION_SEP)
     return fc_path, st_out
 
 
