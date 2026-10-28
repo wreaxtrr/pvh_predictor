@@ -139,17 +139,20 @@ pytest                             # в т.ч. тесты на утечку бу
 - Внешние данные режутся по отсечке при скачивании и ещё раз при загрузке; месячная статистика
   сдвинута на дату публикации.
 - ИИ не используется как источник знаний о рынке после отсечки.
+- **Раскрываем:** после бэктеста мы сравнили готовые прогнозы моделей с рынком Китая после отсечки (цены Достыка
+  после отсечки у нас нет) и учли это при выборе модели. В обучение эти данные не попадают. Всё — в
+  `research/after_cutoff/` (README там же).
 
 ## Что сдаём
 
 | Пункт ТЗ | Где |
 |---|---|
-| 1. Прогноз `week_start,horizon,forecast` | `outputs/submission/forecast.csv` |
+| 1. Прогноз `week_start;horizon;forecast;forecast_lower;forecast_upper` (80%-интервал) | `outputs/submission/forecast.csv` |
 | 2. Код, обучающий модель с нуля | `python run.py run-all`; `outputs/run_meta.json` — коммит, конфиг, md5 данных |
 | 3. README | этот файл |
 | 4. Отчёт 1–2 стр. | `docs/report.md` (TODO) |
 | 5. Презентация | TODO |
-| 6. Стратегия `week_start,position` | `outputs/submission/strategy.csv` |
+| 6. Стратегия `week_start;position` | `outputs/submission/strategy.csv` |
 | 7. Демо | `streamlit run app/dashboard.py` |
 
 ## Структура
@@ -169,6 +172,7 @@ src/pvh/
   autolab.py, night_groups.py   быстрый движок и группы признаков для ночного перебора
 scripts/make_model_notebook.py
 notebooks/models_comparison.ipynb
+research/after_cutoff/  сравнение с рынком после отсечки, выбор модели, ноутбук catch_up_china_oil_big
 app/dashboard.py       Streamlit-дашборд
 tests/                 метрики, утечки, сквозной прогон
 ```
