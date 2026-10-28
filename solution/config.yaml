@@ -1,0 +1,32 @@
+# Параметры прогона. Всё остальное задано в коде моделей и не подбиралось под Достык.
+
+# Цель по ТЗ. series_id назначаются как у оргов (S001… по убыванию числа наблюдений); имя сверяется при загрузке.
+target: S004
+target_name: ПВХ SG-5 (Китай) DAP Достык, USD/т
+horizon: 13
+
+data:
+  exclude:
+    frequency: [ежемесячно]   # месячные ряды датированы 1-м числом месяца — не берём, чтобы не заглядывать вперёд
+    scenario: [контракт]
+
+weekly:
+  agg: last                   # значение недели — последнее известное за неделю
+
+# Группы рядов: имена из файла оргов разрешаются в series_id при загрузке; x_* — внешние ряды (data/external)
+groups:
+  china_external:             # спот ПВХ Китая (100ppi) и фьючерс ПВХ DCE (главный контракт V0), в долларах
+    - x_spot_V_usd
+    - x_fut_V0_usd
+  oil:                        # нефть Brent (из файла оргов)
+    - Ice Brent month 1 weekly avg
+
+backtest:
+  models: [naive, week1_strong, catch_up_china_oil_big, driver_ridge, team_blend]
+  first_origin: 2017-01-02
+  step_weeks: 2
+  min_history_weeks: 52
+  n_jobs: 4
+
+model: team_blend             # прогноз и стратегия
+interval_level: 80            # какой интервал пишем в forecast_lower / forecast_upper

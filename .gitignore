@@ -34,3 +34,6 @@ notebooks/*.html
 
 # промежуточный расчёт research/after_cutoff/choice_calc.py
 research/after_cutoff/*.pkl
+
+# папка сдачи: файл оргов кладётся в solution/data/ вручную
+solution/data/*.xlsb
