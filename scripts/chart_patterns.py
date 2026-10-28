@@ -160,7 +160,7 @@ T, H = cfg["target"], cfg["horizon"]
 hist = history_until(panel, cfg["origin"])
 cutoff = data_cutoff(cfg)
 OUT = resolve(cfg["paths"]["outputs"])
-sc = Scorer(pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"]), cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"]), "horizon_blend", regimes=REGIMES)
 eng = DirectEngine(hist, T, sc.origins, H)
 BG = D.f_big_gaps(cfg["group_ids"]["china_external"])(hist, T)
 

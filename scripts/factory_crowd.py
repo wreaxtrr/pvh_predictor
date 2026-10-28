@@ -38,7 +38,7 @@ with open(OUT / "bank.pkl", "rb") as f:
 long, panel = load_data(cfg)
 hist = history_until(panel, cfg["origin"])
 rec = pd.read_csv(resolve(cfg["paths"]["outputs"]) / "backtest_records.csv", parse_dates=["origin"])
-sc = Scorer(rec, cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(rec, "horizon_blend", regimes=REGIMES)
 L = pd.read_csv(OUT / "ledger.csv")
 rng = np.random.default_rng(7)
 real = L[~L["плацебо"]].sample(args.n, random_state=1)

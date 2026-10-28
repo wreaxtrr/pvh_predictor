@@ -89,7 +89,8 @@ backtest:
            catch_up_spot, big_players, lgbm_ext, futures_drift, news,
            catch_up_asym, pressure, pressure_fut, pressure_med, pressure_fut_med, analogs,
            cost_shock, catch_up_china_big, catch_up_china_oil_big, big_gaps, catch_up_smooth, pressure_plus,
-           band_tar, blend_gaps_pressure, horizon_blend, horizon_blend_naive, week1_strong]
+           band_tar, blend_gaps_pressure, horizon_blend, horizon_blend_naive, week1_strong,
+           driver_ridge, drv_dce_a1, team_blend]   # driver_ridge, drv_dce_a1 — модели Кирилла (ветка kirill-dev)
 
 # Ансамбли по группам горизонтов: веса на каждой дате — только по прошлому (src/pvh/stack.py)
 stack:
@@ -112,16 +113,18 @@ stack:
 # к 4-й неделе плавно до пары
 # big_gaps + pressure_plus. sMAPE 5.67 против 5.97 у naive (t = −2.0) и 5.75 у ансамбля ens_inv;
 # лучше ансамбля и на 2017–23, и на 2024–26. Запасной вариант с меньшим худшим окном — ens_inv.
+# Модель команды (research/after_cutoff/team_blend.ipynb): неделя 1 — week1_strong, к 4-й неделе — среднее
+# catch_up_china_oil_big (разрыв к Китаю) и driver_ridge (импульс фьючерса DCE). Выбор раскрыт в research/after_cutoff/README.md.
 forecast:
-  model: horizon_blend
+  model: team_blend
   interval_levels: [0.8, 0.95]
   submission_interval: 0.8   # какой интервал пишем в forecast_lower / forecast_upper файла сдачи
   interval_scale: china_vol   # интервал шире в турбулентный рынок (волатильность Китая за 13 недель); none — без масштаба
 
-# Стратегия — по модели шагов pressure_plus (pressure + находки лаборатории): та же оценка по рубрике жюри,
-# что у ансамбля, но выше P&L и ниже просадка; лучше обычного pressure на обоих периодах (src/pvh/strategy_eval.py).
+# Стратегия — по той же модели команды: на истории P&L выше buy & hold и просадка ниже на обоих периодах
+# (2017–23 и 2024–26). Раньше — pressure_plus (на 2024–26 хуже buy & hold).
 # Позиция «вне рынка» по рубрике даёт минимум баллов (P&L = 0), поэтому порог не ставим.
 strategy:
-  model: pressure_plus
+  model: team_blend
   mode: step       # step: sign(f[t] - f[t-1]); level: sign(f[t] - последняя известная цена)
   deadband: 0.0    # относительное изменение, ниже которого позиция = 0 (0.005 = 0.5%)

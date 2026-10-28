@@ -18,7 +18,7 @@ from pvh.report import REGIMES  # noqa: E402
 cfg = load_config()
 OUT = resolve(cfg["paths"]["outputs"])
 rec = pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"])
-sc = Scorer(rec, cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(rec, "horizon_blend", regimes=REGIMES)
 rows = []
 for f in sorted((OUT / "fm").glob("*.npz")):
     z = np.load(f)

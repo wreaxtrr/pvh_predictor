@@ -96,7 +96,7 @@ else:
 print(f"групп в банке: {len(bank)}", flush=True)
 
 rec = pd.read_csv(resolve(cfg["paths"]["outputs"]) / "backtest_records.csv", parse_dates=["origin"])
-scorer = Scorer(rec, cfg["forecast"]["model"], regimes=REGIMES)
+scorer = Scorer(rec, "horizon_blend", regimes=REGIMES)
 assert (scorer.origins == pd.DatetimeIndex(origins)).all()
 
 names = sorted(bank)

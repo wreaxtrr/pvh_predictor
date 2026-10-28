@@ -62,7 +62,7 @@ eng = DirectEngine(hist, T, origins, H)
 rec = pd.read_csv(resolve(cfg["paths"]["outputs"]) / "backtest_records.csv", parse_dates=["origin"])
 A = rec[rec.model == "naive"].pivot(index="origin", columns="h", values="actual").reindex(eng.origins).to_numpy()
 NAIVE = np.repeat(np.exp(eng.d0)[:, None], H, axis=1)
-SUB = rec[rec.model == cfg["forecast"]["model"]].pivot(index="origin", columns="h", values="forecast").reindex(eng.origins).to_numpy()
+SUB = rec[rec.model == "horizon_blend"].pivot(index="origin", columns="h", values="forecast").reindex(eng.origins).to_numpy()
 
 real = [n for n in bank if not n.startswith("placebo")]
 plac = [n for n in bank if n.startswith("placebo")]

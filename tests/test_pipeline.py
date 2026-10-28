@@ -58,6 +58,7 @@ def test_forecast_and_submission_with_templates(panel, cfg):
                   "forecast_upper": np.nan}).to_csv(cfg["paths"]["forecast_template"], index=False, sep=";")
     pd.DataFrame({"week_start": weeks, "position": np.nan}).to_csv(cfg["paths"]["strategy_template"], index=False, sep=";")
 
+    cfg = {**cfg, "strategy": {**cfg["strategy"], "model": None}}   # стратегия по той же модели: в синтетике нет рядов DCE
     df, last = make_forecast(panel, cfg, "comb", ORIGIN, "S019")
     assert len(df) == H and (df["forecast"] > 0).all()
     assert (df["lo_95"] <= df["forecast"]).all() and (df["forecast"] <= df["hi_95"]).all()

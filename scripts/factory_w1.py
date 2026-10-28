@@ -44,7 +44,7 @@ long, panel = load_data(cfg)
 hist = history_until(panel, cfg["origin"])
 bank["S5"] = f_strong_signals(cfg["group_ids"]["china_external"])(hist, T).add_prefix("S5:")
 rec = pd.read_csv(resolve(cfg["paths"]["outputs"]) / "backtest_records.csv", parse_dates=["origin"])
-sc = Scorer(rec, cfg["forecast"]["model"])
+sc = Scorer(rec, "horizon_blend")
 e_w1 = smape_matrix(sc.W1[:, :1], sc.A[:, :1])[:, 0]
 e_nv = sc.E_naive[:, 0]
 names = sorted(k for k in bank if k != "S5")

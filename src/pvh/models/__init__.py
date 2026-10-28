@@ -10,6 +10,7 @@ from ..config import resolve
 from . import direct as D
 from .base import Context, Forecaster, SeriesForecaster
 from .direct import DirectLinear
+from .drivers import DriverRidge
 from .ensemble import Ensemble, HorizonBlend, HorizonBlendDyn
 from .ml import DEFAULT_TRAIN_H, DirectML
 from .stats import ARIMA, SES, Drift, Holt, Naive, SeasonalNaive, Theta
@@ -156,6 +157,12 @@ _FACTORIES = {
                                                          D.f_big_moves(_group(cfg, "china_external")),
                                                          D.f_big_moves(_group(cfg, "oil"), ks=(4,))), pooled=False),
     "futures_drift": _futures,
+    # --- модели Кирилла (ветка kirill-dev): naive + ridge-поправка от доходностей главного контракта DCE за 1/2/4 недели
+    "driver_ridge": lambda cfg: DriverRidge(drivers=["x_fut_V0_close"], ret_lags=(1, 2, 4), alpha=3.0),
+    "drv_dce_a1": lambda cfg: DriverRidge(drivers=["x_fut_V0_close"], ret_lags=(1, 2, 4), alpha=1.0),
+    # --- модель команды: неделя 1 — week1_strong, к 4-й неделе — среднее разрыва к Китаю и импульса DCE
+    "team_blend": lambda cfg: HorizonBlend("week1_strong", ["catch_up_china_oil_big", "driver_ridge"],
+                                           builder=lambda n: build_model(n, cfg), name="team_blend"),
     # --- комбинации
     "comb": lambda cfg: Ensemble(["naive", "holt_damped", "theta"], builder=lambda n: build_model(n, cfg), name="comb"),
     "ensemble": _ensemble,

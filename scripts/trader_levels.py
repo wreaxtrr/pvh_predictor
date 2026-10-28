@@ -33,7 +33,7 @@ T, H = cfg["target"], cfg["horizon"]
 hist = history_until(panel, cfg["origin"])
 assert hist.index.max() <= pd.Timestamp(cfg["origin"])
 OUT = resolve(cfg["paths"]["outputs"])
-sc = Scorer(pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"]), cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"]), "horizon_blend", regimes=REGIMES)
 eng = DirectEngine(hist, T, sc.origins, H)
 china_ext = cfg["group_ids"]["china_external"]
 

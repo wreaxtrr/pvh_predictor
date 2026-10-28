@@ -36,7 +36,7 @@ long, panel = load_data(cfg)
 T = cfg["target"]
 hist = history_until(panel, cfg["origin"])
 OUT = resolve(cfg["paths"]["outputs"])
-sc = Scorer(pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"]), cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"]), "horizon_blend", regimes=REGIMES)
 O, A = sc.origins, sc.A
 F = {m: sc.mat(m) for m in EXPERTS}
 E = {m: smape_matrix(np.where(np.isfinite(F[m]), F[m], sc.NAIVE), A) for m in EXPERTS}

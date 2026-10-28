@@ -65,7 +65,7 @@ def mat(model, col="forecast"):
     return rec[rec.model == model].pivot(index="origin", columns="h", values=col).reindex(eng.origins).to_numpy()
 
 
-A, SUB = mat("naive", "actual"), mat(cfg["forecast"]["model"])
+A, SUB = mat("naive", "actual"), mat("horizon_blend")
 W1, PP, BG = mat("week1_strong"), mat("pressure_plus"), mat("big_gaps")
 NAIVE = np.repeat(np.exp(eng.d0)[:, None], H, axis=1)
 W = np.clip(np.arange(H) / 3.0, 0, 1)[None, :]

@@ -40,7 +40,7 @@ with open(OUT / "bank.pkl", "rb") as f:
 long, panel = load_data(cfg)
 hist = history_until(panel, cfg["origin"])
 rec = pd.read_csv(resolve(cfg["paths"]["outputs"]) / "backtest_records.csv", parse_dates=["origin"])
-scorer = Scorer(rec, cfg["forecast"]["model"], regimes=REGIMES)
+scorer = Scorer(rec, "horizon_blend", regimes=REGIMES)
 ledger = pd.read_csv(OUT / "ledger.csv")
 
 GRID = list(itertools.product(["l1", "l2"], [0.01, 0.05, 0.2, 1.0], [None, 104, 260], [0.01, 0.05]))

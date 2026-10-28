@@ -26,11 +26,11 @@ T, H = cfg["target"], cfg["horizon"]
 hist = history_until(panel, cfg["origin"])
 OUT = resolve(cfg["paths"]["outputs"])
 rec = pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"])
-sc = Scorer(rec, cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(rec, "horizon_blend", regimes=REGIMES)
 ctx = Context(hist, T, cfg["origin"], H)
 last = float(ctx.y().iloc[-1])
 now = {m: np.asarray(build_model(m, cfg).predict(ctx))
-       for m in [cfg["forecast"]["model"], "big_gaps", "pressure_plus", "week1_strong", "naive"]}
+       for m in ["horizon_blend", "big_gaps", "pressure_plus", "week1_strong", "naive"]}
 W = sc.W[0]
 
 
@@ -47,7 +47,7 @@ def add(name, F_backtest, f_now):
                  **{f"сейчас h{h}, %": 100 * (f_now[h - 1] / last - 1) for h in (1, 4, 13)}})
 
 
-add("сдача (horizon_blend)", sc.SUB, now[cfg["forecast"]["model"]])
+add("сдача (horizon_blend)", sc.SUB, now["horizon_blend"])
 add("big_gaps", sc.BG, now["big_gaps"])
 add("pressure_plus", sc.PP, now["pressure_plus"])
 cu = D.f_catch_up(cfg["group_ids"]["china_external"])(hist, T)
@@ -56,7 +56,7 @@ for name, X in {"разрыв + Китай 1н, L2": cu[["gap_dev", "lead_ret_1"
     F_bt, f_now = e_bt.to_levels(e_bt.run(X, "l2")), e_now.to_levels(e_now.run(X, "l2"))[0]
     add(name, F_bt, f_now)
     add(f"сдача с «{name}» вместо big_gaps", sc.blend([F_bt, sc.PP]), blend_now([f_now, now["pressure_plus"]]))
-chg, chg_now = np.log(sc.SUB) - np.log(sc.NAIVE), np.log(now[cfg["forecast"]["model"]] / last)
+chg, chg_now = np.log(sc.SUB) - np.log(sc.NAIVE), np.log(now["horizon_blend"] / last)
 for a in (1.2, 1.5):
     add(f"сдача, изменение ×{a}", sc.NAIVE * np.exp(a * chg), last * np.exp(a * chg_now))
 add("naive", sc.NAIVE, now["naive"])

@@ -30,7 +30,7 @@ def mat(model, col="forecast"):
     return rec[rec.model == model].pivot(index="origin", columns="h", values=col).reindex(origins).to_numpy()
 
 
-A, SUB, W1 = mat("naive", "actual"), mat(cfg["forecast"]["model"]), mat("week1_strong")
+A, SUB, W1 = mat("naive", "actual"), mat("horizon_blend"), mat("week1_strong")
 BG, PP = mat("big_gaps"), mat("pressure_plus")
 W = np.clip(np.arange(H) / 3.0, 0, 1)[None, :]
 dev = origins < pd.Timestamp("2024-01-01")

@@ -34,7 +34,7 @@ T, H = cfg["target"], cfg["horizon"]
 hist = history_until(panel, cfg["origin"])
 OUT = resolve(cfg["paths"]["outputs"])
 rec = pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"])
-sc = Scorer(rec, cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(rec, "horizon_blend", regimes=REGIMES)
 g = cfg["group_ids"]
 ext, oil = g["china_external"], g["oil"]
 
