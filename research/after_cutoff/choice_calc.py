@@ -62,7 +62,7 @@ T, H, ORIGIN = cfg["target"], cfg["horizon"], pd.Timestamp(cfg["origin"])
 hist = history_until(panel, ORIGIN); assert hist.index.max() <= ORIGIN
 OUT = resolve(cfg["paths"]["outputs"])
 rec = pd.read_csv(OUT / "backtest_records.csv", parse_dates=["origin"])
-sc = Scorer(rec, cfg["forecast"]["model"], regimes=REGIMES)
+sc = Scorer(rec, "horizon_blend", regimes=REGIMES)
 MODELS = sorted(rec["model"].unique())
 A, NV = sc.A, sc.NAIVE
 LAST_HIST = sc.mat("naive", "last_value")[:, 0]
@@ -144,7 +144,7 @@ AFT = pd.DataFrame(after_rows).set_index("model")
 AFT.columns = pd.MultiIndex.from_tuples([c if isinstance(c, tuple) else ("прогноз", c) for c in AFT.columns])
 
 pickle.dump(dict(H_ALL=H_ALL, H_PER=H_PER, AFT=AFT, FC=FC, PX=PX, last=last, ERR=ERR, PQ=PQ, bt=bt, MAIN=MAIN,
-                 origin=ORIGIN, sub_strategy=cfg["strategy"]["model"], sub_forecast=cfg["forecast"]["model"]), open(HERE / "choice_tables.pkl", "wb"))
+                 origin=ORIGIN, sub_strategy=cfg["strategy"]["model"], sub_forecast="horizon_blend"), open(HERE / "choice_tables.pkl", "wb"))
 
 if __name__ == "__main__":
     pd.set_option("display.width", 250); pd.set_option("display.max_rows", 200); pd.set_option("display.max_columns", 30)

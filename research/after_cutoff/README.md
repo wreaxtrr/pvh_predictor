@@ -1,7 +1,8 @@
 # Сравнение с рынком после отсечки и выбор модели
 
 **Раскрываем:** кроме бэктеста на истории мы сравнили готовые прогнозы моделей с тем, что рынок сделал после
-отсечки, и это сравнение повлияло на выбор модели catch_up_china_oil_big.
+отсечки, и это сравнение повлияло на выбор модели сдачи `team_blend` (неделя 1 — `week1_strong`, к 4-й неделе —
+среднее `catch_up_china_oil_big` и `driver_ridge`).
 
 | | до отсечки (≤ 2026-07-05) | после отсечки |
 |---|---|---|
@@ -14,12 +15,15 @@
 оценена на данных до отсечки и применена к реальному пути китайского рынка после неё. Вариантов оценки три, и они
 расходятся (от −2% до +8% к 13-й неделе), поэтому результат «после отсечки» — сценарии, а не факт.
 
-Выбор только по истории — horizon_blend + стратегия pressure_plus (основной конвейер, `config.yaml`).
+Только по истории лучшая модель — тоже `team_blend` (sMAPE 5.61), следом прошлая сдача `horizon_blend` (5.67).
 
 ## Файлы
 
 | файл | что |
 |---|---|
+| `team_blend.ipynb` | **модель сдачи**: устройство, почему работает, разложение прогноза, качество, стратегия, файлы сдачи, почему выбрана |
+| `best_models.ipynb` | лучшие модели Владислава и Кирилла на одном бэктесте, сочетания, выбор |
+| `team_calc.py` | расчёт для `best_models.ipynb` и `team_blend.ipynb` |
 | `model_choice.ipynb` | история и сравнение после отсечки для всех моделей, правило компромисса |
 | `catch_up_china_oil_big.ipynb` | модель catch_up_china_oil_big: идея, признаки, коэффициенты, разложение прогноза, качество, стратегия, интервал |
 | `dostyk_estimate.ipynb` | оценка Достыка после отсечки и её точность на истории |
@@ -34,8 +38,8 @@
 
 ```bash
 cd research/after_cutoff
-for n in choice catchup dostyk_estimate; do python make_${n}_notebook.py; done
-for nb in model_choice catch_up_china_oil_big dostyk_estimate; do
+for n in choice catchup dostyk_estimate best team; do python make_${n}_notebook.py; done
+for nb in model_choice catch_up_china_oil_big dostyk_estimate best_models team_blend; do
   jupyter nbconvert --to notebook --execute --inplace $nb.ipynb
 done
 ```

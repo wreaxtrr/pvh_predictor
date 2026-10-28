@@ -31,7 +31,7 @@ cells = [
          "H_ALL, H_PER, AFT, FC, PX, last = CC.H_ALL, CC.H_PER, CC.AFT, CC.FC, CC.PX, CC.last\n"
          "REC = H_PER.xs('2024–2026', level='period')\n"
          "V = list(PX); MAIN = CC.MAIN\n"
-         "SUB_F, SUB_S = CC.cfg['forecast']['model'], CC.cfg['strategy']['model']\n"
+         "SUB_F, SUB_S = 'horizon_blend', 'pressure_plus'   # сдача, выбранная только по истории\n"
          "weeks = CC.horizon_weeks(CC.ORIGIN, CC.H) if hasattr(CC, 'horizon_weeks') else None\n"
          "from pvh.data import horizon_weeks\nweeks = horizon_weeks(CC.ORIGIN, CC.H)\n\n"
          "C = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']\n"

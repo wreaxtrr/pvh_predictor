@@ -49,7 +49,7 @@ cells = [
          "MAIN, OIL = 'Китай + разрыв (основная)', 'Китай + разрыв + нефть'\n"
          "# коридор точности оценки — по её ошибкам на истории (на каждой дате связь — по прошлому)\n"
          "rec = pd.read_csv(OUT / 'backtest_records.csv', parse_dates=['origin'])\n"
-         "sc = Scorer(rec, cfg['forecast']['model'], regimes=REGIMES)\n"
+         "sc = Scorer(rec, 'horizon_blend', regimes=REGIMES)\n"
          "PB = AC.proxy_backtest(hist, T, sc.origins, inp['c_before'], inp['o_before'], H)\n"
          "err = np.log(sc.A / PB[MAIN])\n"
          "est_lo, est_hi = PX[MAIN] * np.exp(np.nanquantile(err, 0.1, axis=0)), PX[MAIN] * np.exp(np.nanquantile(err, 0.9, axis=0))\n"
